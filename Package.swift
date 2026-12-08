@@ -21,8 +21,7 @@ let package = Package(
                 "FilterEngine"
             ],
             resources: [
-                .process("Resources/LUTs"),
-                .process("FilterEngine/Shaders/HalationShaders.metal")
+                .process("Resources/LUTs")
             ]
         ),
         .testTarget(
