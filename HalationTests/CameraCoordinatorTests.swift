@@ -43,10 +43,9 @@ struct CameraCoordinatorTests {
 
     @Test("Crops portrait CGImage cleanly to target 1:1 and 16:9 aspect ratios")
     func cropsImageToTargetAspectRatio() throws {
-        var bytes = [UInt8](repeating: 128, count: 300 * 400 * 4)
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let ctx = try #require(CGContext(
-            data: &bytes,
+            data: nil,
             width: 300,
             height: 400,
             bitsPerComponent: 8,

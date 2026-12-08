@@ -1,14 +1,26 @@
+import os
 import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
+
+private struct SelectedAssetItem: Identifiable {
+    let id: String
+    let asset: PHAsset
+
+    init(_ asset: PHAsset) {
+        self.id = asset.localIdentifier
+        self.asset = asset
+    }
+}
 
 /// In-app gallery showing photos saved in the Halation album (or authorized photos under Limited Access).
 public struct GalleryView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var assets: [PHAsset] = []
-    @State private var selectedAsset: PHAsset?
+    @State private var selectedItem: SelectedAssetItem?
+    @State private var deleteErrorMessage: String?
     private let photoLibraryService: PhotoLibraryService
     private let isLimitedAccess: Bool
 
@@ -42,7 +54,7 @@ public struct GalleryView: View {
                             ForEach(assets, id: \.localIdentifier) { asset in
                                 AssetThumbnailCell(asset: asset)
                                     .onTapGesture {
-                                        selectedAsset = asset
+                                        selectedItem = SelectedAssetItem(asset)
                                     }
                             }
                         }
@@ -69,13 +81,23 @@ public struct GalleryView: View {
             .onAppear {
                 reloadAssets()
             }
-            .sheet(item: $selectedAsset) { asset in
-                AssetDetailView(asset: asset) {
-                    Task {
-                        try? await photoLibraryService.deleteAssets([asset])
-                        selectedAsset = nil
+            .sheet(item: $selectedItem) { item in
+                AssetDetailView(asset: item.asset) {
+                    do {
+                        try await photoLibraryService.deleteAssets([item.asset])
+                        selectedItem = nil
                         reloadAssets()
+                    } catch {
+                        deleteErrorMessage = error.localizedDescription
                     }
+                }
+                .alert("Delete Failed", isPresented: Binding(
+                    get: { deleteErrorMessage != nil },
+                    set: { if !$0 { deleteErrorMessage = nil } }
+                )) {
+                    Button("OK", role: .cancel) { deleteErrorMessage = nil }
+                } message: {
+                    Text(deleteErrorMessage ?? "")
                 }
             }
         }
@@ -86,11 +108,17 @@ public struct GalleryView: View {
     }
 
     private func presentLimitedPicker() {
-        guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let rootVC = windowScene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+        let activeScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })
+        guard let rootVC = activeScene?.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
             return
         }
-        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: rootVC) { _ in
+        var topVC = rootVC
+        while let presented = topVC.presentedViewController {
+            topVC = presented
+        }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: topVC) { _ in
             Task { @MainActor in
                 reloadAssets()
             }
@@ -98,8 +126,63 @@ public struct GalleryView: View {
     }
 }
 
-extension PHAsset: @retroactive Identifiable {
-    public var id: String { localIdentifier }
+private enum PhotoAssetImageLoader {
+    static func loadImage(
+        for asset: PHAsset,
+        targetSize: CGSize,
+        contentMode: PHImageContentMode,
+        deliveryMode: PHImageRequestOptionsDeliveryMode
+    ) async -> UIImage? {
+        let stateLock = OSAllocatedUnfairLock<(resumed: Bool, requestID: PHImageRequestID)>(
+            initialState: (false, PHInvalidImageRequestID)
+        )
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let options = PHImageRequestOptions()
+                options.deliveryMode = deliveryMode
+                options.resizeMode = (deliveryMode == .highQualityFormat) ? .exact : .fast
+                options.isNetworkAccessAllowed = true
+
+                let reqID = PHImageManager.default().requestImage(
+                    for: asset,
+                    targetSize: targetSize,
+                    contentMode: contentMode,
+                    options: options
+                ) { img, info in
+                    let isCancelled = (info?[PHImageCancelledKey] as? Bool) ?? false
+                    let hasError = info?[PHImageErrorKey] != nil
+                    let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+
+                    if isDegraded && !isCancelled && !hasError {
+                        return
+                    }
+
+                    let shouldResume = stateLock.withLock { state -> Bool in
+                        guard !state.resumed else { return false }
+                        state.resumed = true
+                        return true
+                    }
+                    if shouldResume {
+                        continuation.resume(returning: (isCancelled || hasError) ? nil : img)
+                    }
+                }
+
+                let alreadyCancelled = stateLock.withLock { state -> Bool in
+                    state.requestID = reqID
+                    return Task.isCancelled
+                }
+                if alreadyCancelled {
+                    PHImageManager.default().cancelImageRequest(reqID)
+                }
+            }
+        } onCancel: {
+            let idToCancel = stateLock.withLock { $0.requestID }
+            if idToCancel != PHInvalidImageRequestID {
+                PHImageManager.default().cancelImageRequest(idToCancel)
+            }
+        }
+    }
 }
 
 private struct AssetThumbnailCell: View {
@@ -120,29 +203,12 @@ private struct AssetThumbnailCell: View {
         .frame(height: 112)
         .clipped()
         .task(id: asset.localIdentifier) {
-            image = await loadImage(targetSize: CGSize(width: 240, height: 240))
-        }
-    }
-
-    private func loadImage(targetSize: CGSize) async -> UIImage? {
-        await withCheckedContinuation { continuation in
-            let options = PHImageRequestOptions()
-            options.deliveryMode = .opportunistic
-            options.resizeMode = .fast
-            options.isNetworkAccessAllowed = true
-            var resumed = false
-            PHImageManager.default().requestImage(
+            image = await PhotoAssetImageLoader.loadImage(
                 for: asset,
-                targetSize: targetSize,
+                targetSize: CGSize(width: 240, height: 240),
                 contentMode: .aspectFill,
-                options: options
-            ) { img, info in
-                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if !isDegraded && !resumed {
-                    resumed = true
-                    continuation.resume(returning: img)
-                }
-            }
+                deliveryMode: .opportunistic
+            )
         }
     }
 }
@@ -150,7 +216,7 @@ private struct AssetThumbnailCell: View {
 private struct AssetDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let asset: PHAsset
-    let onDelete: () -> Void
+    let onDelete: () async -> Void
     @State private var image: UIImage?
 
     var body: some View {
@@ -171,26 +237,19 @@ private struct AssetDetailView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(role: .destructive) {
-                        onDelete()
+                        Task { await onDelete() }
                     } label: {
                         Image(systemName: "trash")
                     }
                 }
             }
             .task(id: asset.localIdentifier) {
-                let options = PHImageRequestOptions()
-                options.deliveryMode = .highQualityFormat
-                options.isNetworkAccessAllowed = true
-                image = await withCheckedContinuation { continuation in
-                    PHImageManager.default().requestImage(
-                        for: asset,
-                        targetSize: PHImageManagerMaximumSize,
-                        contentMode: .aspectFit,
-                        options: options
-                    ) { img, _ in
-                        continuation.resume(returning: img)
-                    }
-                }
+                image = await PhotoAssetImageLoader.loadImage(
+                    for: asset,
+                    targetSize: CGSize(width: 1600, height: 1600),
+                    contentMode: .aspectFit,
+                    deliveryMode: .highQualityFormat
+                )
             }
         }
     }

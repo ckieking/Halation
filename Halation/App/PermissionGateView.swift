@@ -3,6 +3,8 @@ import UIKit
 
 /// Retro-styled permission onboarding and blocked-state fallback view.
 public struct PermissionGateView: View {
+    @Environment(\.openURL) private var openURL
+
     public let readiness: AppPermissionReadiness
     public let onRequestAccess: () -> Void
 
@@ -55,10 +57,10 @@ public struct PermissionGateView: View {
                     }
                     .buttonStyle(.glassProminent)
                     .tint(Color(red: 1.0, green: 0.40, blue: 0.14))
-                } else {
+                } else if readiness == .cameraBlocked || readiness == .photosBlocked {
                     Button {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
+                            openURL(url)
                         }
                     } label: {
                         Text("Open Settings")
@@ -84,7 +86,7 @@ public struct PermissionGateView: View {
         case .photosBlocked:
             return "Photo Library Access Required"
         case .readyFull, .readyLimited:
-            return ""
+            return "Permissions Granted"
         }
     }
 
@@ -97,7 +99,7 @@ public struct PermissionGateView: View {
         case .photosBlocked:
             return "Enable photo library access in Settings to save and view your Halation photos."
         case .readyFull, .readyLimited:
-            return ""
+            return "Camera and photo library permissions are active."
         }
     }
 }

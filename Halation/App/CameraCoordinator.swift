@@ -13,10 +13,11 @@ public final class CameraCoordinator {
     public let controlState: CameraControlState
 
     public private(set) var isCapturing = false
-    public private(set) var lastErrorMessage: String?
+    public var lastErrorMessage: String?
 
     private let userDefaults: UserDefaults
     private var frameCounter: Float = 0
+    private var isStartingSession = false
 
     private enum DefaultsKey {
         static let selectedFilmID = "io.halation.selectedFilmID"
@@ -39,7 +40,8 @@ public final class CameraCoordinator {
 
         let savedFilm = userDefaults.string(forKey: DefaultsKey.selectedFilmID)
             ?? RetroFilmPresetItem.defaults[0].id
-        let savedRatio = RetroRatioSetting(rawValue: userDefaults.integer(forKey: DefaultsKey.ratioRaw)) ?? .ratio3x2
+        let savedRatio = (userDefaults.object(forKey: DefaultsKey.ratioRaw) as? Int)
+            .flatMap(RetroRatioSetting.init(rawValue:)) ?? .ratio3x2
         let savedDateStamp = userDefaults.object(forKey: DefaultsKey.dateStamp) as? Bool ?? true
 
         let stockID = FilmStockID(rawValue: savedFilm) ?? .cine800T
@@ -63,8 +65,14 @@ public final class CameraCoordinator {
     }
 
     public func startCameraIfAuthorized() async {
+        guard !isStartingSession else { return }
         permissionManager.refresh()
         guard permissionManager.cameraState == .authorized else { return }
+
+        isStartingSession = true
+        lastErrorMessage = nil
+        defer { isStartingSession = false }
+
         do {
             try await cameraManager.startSession()
         } catch {
@@ -74,6 +82,7 @@ public final class CameraCoordinator {
 
     public func stopCamera() {
         cameraManager.stopSession()
+        liveFrames.clear()
     }
 
     public func persistPreferences() {
@@ -85,22 +94,23 @@ public final class CameraCoordinator {
     public func captureAndSave() async {
         guard !isCapturing else { return }
         isCapturing = true
+        lastErrorMessage = nil
         defer { isCapturing = false }
 
         persistPreferences()
         let snapshot = currentRenderParameters(incrementSeed: true)
         let flashMode = Self.cameraFlashMode(from: controlState.flashSetting)
+        let activePipeline = self.pipeline
 
         do {
             let rawCGImage = try await cameraManager.capturePhoto(flashMode: flashMode)
-            let cropped = Self.cropToAspectRatio(rawCGImage, aspectRatio: snapshot.aspectRatio) ?? rawCGImage
-
-            let processed: CGImage
-            if let pipeline {
-                processed = try pipeline.render(cgImage: cropped, parameters: snapshot)
-            } else {
-                processed = cropped
-            }
+            let processed = try await Task.detached(priority: .userInitiated) { () throws -> CGImage in
+                let cropped = Self.cropToAspectRatio(rawCGImage, aspectRatio: snapshot.aspectRatio) ?? rawCGImage
+                if let activePipeline {
+                    return try activePipeline.render(cgImage: cropped, parameters: snapshot)
+                }
+                return cropped
+            }.value
 
             if permissionManager.photoState.canSavePhotos {
                 _ = try await photoLibraryService.saveProcessedImage(processed)
@@ -117,17 +127,13 @@ public final class CameraCoordinator {
         return Self.makeRenderParameters(from: controlState, frameSeed: frameCounter)
     }
 
-    nonisolated public static func makeRenderParameters(
+    public static func makeRenderParameters(
         from state: CameraControlState,
         frameSeed: Float
     ) -> RenderParameters {
-        let stockID = MainActor.assumeIsolated {
-            FilmStockID(rawValue: state.selectedFilmID) ?? .cine800T
-        }
+        let stockID = FilmStockID(rawValue: state.selectedFilmID) ?? .cine800T
         let stock = FilmStock.stock(for: stockID)
-        let (ev, ratio, dateStamp, config) = MainActor.assumeIsolated {
-            (state.exposureEV, state.ratioSetting, state.dateStampEnabled, state.opticalConfig)
-        }
+        let config = state.opticalConfig
 
         let leakMode: LeakMode = switch config.leakOption {
         case .off: .off
@@ -148,7 +154,7 @@ public final class CameraCoordinator {
             lutStrength: stock.defaultOptical.lutStrength
         )
 
-        let aspect: AspectRatioPreset = switch ratio {
+        let aspect: AspectRatioPreset = switch state.ratioSetting {
         case .ratio3x2: .ratio3x2
         case .ratio4x3: .ratio4x3
         case .ratio1x1: .ratio1x1
@@ -157,9 +163,9 @@ public final class CameraCoordinator {
 
         return RenderParameters(
             filmStock: stock,
-            exposureEV: Float(ev),
+            exposureEV: Float(state.exposureEV),
             aspectRatio: aspect,
-            dateStampEnabled: dateStamp,
+            dateStampEnabled: state.dateStampEnabled,
             opticalOverride: optical,
             frameSeed: frameSeed
         )
@@ -183,11 +189,13 @@ public final class CameraCoordinator {
 
         let cropRect: CGRect
         if currentRatio > targetRatio {
-            let newW = h * targetRatio
-            cropRect = CGRect(x: (w - newW) * 0.5, y: 0, width: newW, height: h).integral
+            let newW = min(w, (h * targetRatio).rounded())
+            let originX = max(0, ((w - newW) * 0.5).rounded())
+            cropRect = CGRect(x: originX, y: 0, width: min(newW, w - originX), height: h)
         } else {
-            let newH = w / targetRatio
-            cropRect = CGRect(x: 0, y: (h - newH) * 0.5, width: w, height: newH).integral
+            let newH = min(h, (w / targetRatio).rounded())
+            let originY = max(0, ((h - newH) * 0.5).rounded())
+            cropRect = CGRect(x: 0, y: originY, width: w, height: min(newH, h - originY))
         }
         return image.cropping(to: cropRect)
     }

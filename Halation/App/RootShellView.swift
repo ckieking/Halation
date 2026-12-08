@@ -51,11 +51,23 @@ struct RootShellView: View {
                     onRequestAccess: {
                         Task {
                             await coordinator.permissionManager.requestAllPermissions()
-                            await coordinator.startCameraIfAuthorized()
                         }
                     }
                 )
+                .onAppear {
+                    showGallery = false
+                }
             }
+        }
+        .alert("Notice", isPresented: Binding(
+            get: { coordinator.lastErrorMessage != nil },
+            set: { if !$0 { coordinator.lastErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {
+                coordinator.lastErrorMessage = nil
+            }
+        } message: {
+            Text(coordinator.lastErrorMessage ?? "")
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {

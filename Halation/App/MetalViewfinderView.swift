@@ -29,7 +29,7 @@ public struct MetalViewfinderView: UIViewRepresentable {
         view.device = pipeline?.device ?? MTLCreateSystemDefaultDevice()
         view.colorPixelFormat = .bgra8Unorm
         view.framebufferOnly = true
-        view.isPaused = false
+        view.isPaused = (pipeline == nil)
         view.enableSetNeedsDisplay = false
         view.preferredFramesPerSecond = 60
         view.backgroundColor = .black
@@ -38,7 +38,14 @@ public struct MetalViewfinderView: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: MTKView, context: Context) {
+        uiView.isPaused = (pipeline == nil)
         context.coordinator.update(parametersProvider: parametersProvider)
+    }
+
+    public static func dismantleUIView(_ uiView: MTKView, coordinator: Coordinator) {
+        uiView.isPaused = true
+        uiView.delegate = nil
+        coordinator.flushCache()
     }
 
     @MainActor
@@ -49,6 +56,7 @@ public struct MetalViewfinderView: UIViewRepresentable {
         private var textureCache: CVMetalTextureCache?
         private var renderPipelineState: MTLRenderPipelineState?
         private var processedTexture: MTLTexture?
+        private var lastRenderedGeneration: UInt64 = 0
 
         private static let displayShaderSource = """
         #include <metal_stdlib>
@@ -93,19 +101,23 @@ public struct MetalViewfinderView: UIViewRepresentable {
             self.parametersProvider = parametersProvider
         }
 
+        func flushCache() {
+            if let textureCache {
+                CVMetalTextureCacheFlush(textureCache, 0)
+            }
+        }
+
         public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
         public func draw(in view: MTKView) {
             guard let pipeline,
                   let textureCache,
                   let renderPipelineState,
-                  let pixelBuffer = frameSource.takeLatest(),
-                  let drawable = view.currentDrawable,
-                  let renderPass = view.currentRenderPassDescriptor,
-                  let commandBuffer = pipeline.commandQueue.makeCommandBuffer() else {
+                  let snapshot = frameSource.latestIfUpdated(after: lastRenderedGeneration) else {
                 return
             }
 
+            let pixelBuffer = snapshot.buffer
             let width = CVPixelBufferGetWidth(pixelBuffer)
             let height = CVPixelBufferGetHeight(pixelBuffer)
             guard width > 0, height > 0 else { return }
@@ -124,11 +136,9 @@ public struct MetalViewfinderView: UIViewRepresentable {
             )
             guard status == kCVReturnSuccess,
                   let cvTexture = cvTextureOut,
-                  let inputTexture = CVMetalTextureGetTexture(cvTexture) else {
-                return
-            }
-
-            guard let intermediate = ensureProcessedTexture(device: pipeline.device, width: width, height: height) else {
+                  let inputTexture = CVMetalTextureGetTexture(cvTexture),
+                  let intermediate = ensureProcessedTexture(device: pipeline.device, width: width, height: height),
+                  let commandBuffer = pipeline.commandQueue.makeCommandBuffer() else {
                 return
             }
 
@@ -144,7 +154,12 @@ public struct MetalViewfinderView: UIViewRepresentable {
                 return
             }
 
-            // Aspect-fill draw onto MTKView drawable.
+            guard let drawable = view.currentDrawable,
+                  let renderPass = view.currentRenderPassDescriptor,
+                  let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) else {
+                return
+            }
+
             let drawableW = max(1.0, Float(drawable.texture.width))
             let drawableH = max(1.0, Float(drawable.texture.height))
             let texAspect = Float(width) / Float(height)
@@ -156,15 +171,19 @@ public struct MetalViewfinderView: UIViewRepresentable {
                 scale.y = viewAspect / texAspect
             }
 
-            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPass) else { return }
             encoder.setRenderPipelineState(renderPipelineState)
             encoder.setVertexBytes(&scale, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
             encoder.setFragmentTexture(intermediate, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             encoder.endEncoding()
 
+            // Keep CVMetalTexture alive until GPU finishes reading it.
+            commandBuffer.addCompletedHandler { _ in
+                _ = cvTexture
+            }
             commandBuffer.present(drawable)
             commandBuffer.commit()
+            lastRenderedGeneration = snapshot.generation
         }
 
         private func ensureProcessedTexture(device: MTLDevice, width: Int, height: Int) -> MTLTexture? {
@@ -201,17 +220,36 @@ public struct MetalViewfinderView: UIViewRepresentable {
     }
 }
 
-/// Thread-safe holder passing the latest camera frame buffer to the MTKView draw loop.
+/// Thread-safe holder passing the latest camera frame buffer with monotonic generation tracking.
 public final class LiveFrameBufferBox: @unchecked Sendable {
-    private let lock = OSAllocatedUnfairLock<CVPixelBuffer?>(initialState: nil)
+    private struct State {
+        var buffer: CVPixelBuffer?
+        var generation: UInt64 = 0
+    }
+
+    private let lock = OSAllocatedUnfairLock<State>(initialState: State())
 
     public init() {}
 
     public func update(_ buffer: CVPixelBuffer) {
-        lock.withLock { $0 = buffer }
+        lock.withLock { state in
+            state.buffer = buffer
+            state.generation &+= 1
+        }
     }
 
-    public func takeLatest() -> CVPixelBuffer? {
-        lock.withLock { $0 }
+    public func clear() {
+        lock.withLock { state in
+            state.buffer = nil
+        }
+    }
+
+    public func latestIfUpdated(after generation: UInt64) -> (buffer: CVPixelBuffer, generation: UInt64)? {
+        lock.withLock { state in
+            guard let buffer = state.buffer, state.generation != generation else {
+                return nil
+            }
+            return (buffer, state.generation)
+        }
     }
 }
