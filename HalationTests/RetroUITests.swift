@@ -24,6 +24,7 @@ struct RetroUITests {
     }
 
     @Test("ExposureDialControl steps within [-2.0, 2.0] bounds")
+    @MainActor
     func exposureDialBounds() {
         #expect(ExposureDialControl.steppedValue(from: -2.0, delta: -1) == -2.0)
         #expect(ExposureDialControl.steppedValue(from: 2.0, delta: 1) == 2.0)

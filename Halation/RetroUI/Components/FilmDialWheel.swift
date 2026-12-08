@@ -56,12 +56,12 @@ public struct ExposureDialControl: View {
         }
     }
 
-    public static func formattedEV(_ value: Double) -> String {
+    nonisolated public static func formattedEV(_ value: Double) -> String {
         if abs(value) < 0.05 { return "0.0 EV" }
         return String(format: "%+.1f EV", value)
     }
 
-    public static func steppedValue(from current: Double, delta: Int) -> Double {
+    nonisolated public static func steppedValue(from current: Double, delta: Int) -> Double {
         let currentIndex = steps.enumerated().min(by: {
             abs($0.element - current) < abs($1.element - current)
         })?.offset ?? 4
