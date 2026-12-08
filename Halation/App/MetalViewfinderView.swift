@@ -178,8 +178,9 @@ public struct MetalViewfinderView: UIViewRepresentable {
             encoder.endEncoding()
 
             // Keep CVMetalTexture alive until GPU finishes reading it.
+            let retainedTexture = UncheckedSendableBox(cvTexture)
             commandBuffer.addCompletedHandler { _ in
-                _ = cvTexture
+                _ = retainedTexture.value
             }
             commandBuffer.present(drawable)
             commandBuffer.commit()
@@ -220,9 +221,14 @@ public struct MetalViewfinderView: UIViewRepresentable {
     }
 }
 
+private struct UncheckedSendableBox<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
+}
+
 /// Thread-safe holder passing the latest camera frame buffer with monotonic generation tracking.
 public final class LiveFrameBufferBox: @unchecked Sendable {
-    private struct State {
+    private struct State: @unchecked Sendable {
         var buffer: CVPixelBuffer?
         var generation: UInt64 = 0
     }

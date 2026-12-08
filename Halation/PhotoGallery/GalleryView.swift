@@ -127,18 +127,36 @@ public struct GalleryView: View {
 }
 
 private enum PhotoAssetImageLoader {
+    private struct RequestState {
+        var continuation: CheckedContinuation<UIImage?, Never>?
+        var requestID: PHImageRequestID = PHInvalidImageRequestID
+        var isFinished = false
+    }
+
     static func loadImage(
         for asset: PHAsset,
         targetSize: CGSize,
         contentMode: PHImageContentMode,
         deliveryMode: PHImageRequestOptionsDeliveryMode
     ) async -> UIImage? {
-        let stateLock = OSAllocatedUnfairLock<(resumed: Bool, requestID: PHImageRequestID)>(
-            initialState: (false, PHInvalidImageRequestID)
-        )
+        let stateLock = OSAllocatedUnfairLock<RequestState>(initialState: RequestState())
 
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
+                let shouldProceed = stateLock.withLock { state -> Bool in
+                    if state.isFinished || Task.isCancelled {
+                        state.isFinished = true
+                        return false
+                    }
+                    state.continuation = continuation
+                    return true
+                }
+
+                guard shouldProceed else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+
                 let options = PHImageRequestOptions()
                 options.deliveryMode = deliveryMode
                 options.resizeMode = (deliveryMode == .highQualityFormat) ? .exact : .fast
@@ -158,29 +176,46 @@ private enum PhotoAssetImageLoader {
                         return
                     }
 
-                    let shouldResume = stateLock.withLock { state -> Bool in
-                        guard !state.resumed else { return false }
-                        state.resumed = true
-                        return true
+                    let pending = stateLock.withLock { state -> CheckedContinuation<UIImage?, Never>? in
+                        guard !state.isFinished else { return nil }
+                        state.isFinished = true
+                        let cont = state.continuation
+                        state.continuation = nil
+                        return cont
                     }
-                    if shouldResume {
-                        continuation.resume(returning: (isCancelled || hasError) ? nil : img)
-                    }
+                    pending?.resume(returning: (isCancelled || hasError) ? nil : img)
                 }
 
-                let alreadyCancelled = stateLock.withLock { state -> Bool in
+                let cancelNow = stateLock.withLock { state -> (Bool, CheckedContinuation<UIImage?, Never>?) in
                     state.requestID = reqID
-                    return Task.isCancelled
+                    if Task.isCancelled && !state.isFinished {
+                        state.isFinished = true
+                        let cont = state.continuation
+                        state.continuation = nil
+                        return (true, cont)
+                    }
+                    return (false, nil)
                 }
-                if alreadyCancelled {
+                if cancelNow.0 {
                     PHImageManager.default().cancelImageRequest(reqID)
+                    cancelNow.1?.resume(returning: nil)
                 }
             }
         } onCancel: {
-            let idToCancel = stateLock.withLock { $0.requestID }
-            if idToCancel != PHInvalidImageRequestID {
-                PHImageManager.default().cancelImageRequest(idToCancel)
+            let cancelState = stateLock.withLock { state -> (PHImageRequestID, CheckedContinuation<UIImage?, Never>?) in
+                let id = state.requestID
+                guard !state.isFinished else {
+                    return (id, nil)
+                }
+                state.isFinished = true
+                let cont = state.continuation
+                state.continuation = nil
+                return (id, cont)
             }
+            if cancelState.0 != PHInvalidImageRequestID {
+                PHImageManager.default().cancelImageRequest(cancelState.0)
+            }
+            cancelState.1?.resume(returning: nil)
         }
     }
 }
