@@ -11,6 +11,10 @@ build/
 *.dSYM.zip
 *.dSYM
 
+# XcodeGen generated files & CI logs
+Halation/App/Info.plist
+xcodebuild.log
+
 # macOS & Linux
 .DS_Store
 *~

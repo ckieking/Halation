@@ -8,8 +8,12 @@ on:
 
 jobs:
   build-and-test:
-    name: Build & Test on macOS 27
-    runs-on: macos-27
+    name: Build & Test on Xcode 27 (macOS 27)
+    runs-on: xcode-27
+
+    defaults:
+      run:
+        shell: bash --noprofile --norc -eo pipefail {0}
 
     steps:
       - name: Checkout repository
@@ -29,26 +33,29 @@ jobs:
       - name: Select available iPhone Simulator
         id: sim
         run: |
-          SIM_ID=$(python3 - <<'EOF'
-          import json, subprocess
+          UDID=$(python3 - <<'EOF'
+          import json, re, subprocess, sys
 
           raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
           data = json.loads(raw)
           candidates = []
           for runtime, devices in data.get("devices", {}).items():
-              if "iOS" not in runtime:
+              m = re.search(r"iOS-(\d+)-(\d+)(?:-(\d+))?$", runtime)
+              if not m:
+                  continue
+              ver = tuple(int(x or 0) for x in m.groups())
+              if ver < (26, 0, 0):
                   continue
               for dev in devices:
                   if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
-                      candidates.append((runtime, dev["name"], dev["udid"]))
+                      candidates.append((ver, dev["name"], dev["udid"]))
           if not candidates:
-              raise SystemExit("No available iPhone simulator found")
+              raise SystemExit("No available iPhone simulator (>= iOS 26.0) found")
           candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-          print(f"Selected: {candidates[0][1]} ({candidates[0][0]})", flush=True)
+          print(f"Selected simulator: {candidates[0][1]} (iOS {'.'.join(map(str, candidates[0][0]))})", file=sys.stderr, flush=True)
           print(candidates[0][2])
           EOF
           )
-          UDID=$(echo "$SIM_ID" | tail -n 1)
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
 
       - name: Build and run unit tests
@@ -57,6 +64,13 @@ jobs:
             -project Halation.xcodeproj \
             -scheme Halation \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
             | tee xcodebuild.log
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+          if-no-files-found: ignore

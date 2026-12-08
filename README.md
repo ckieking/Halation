@@ -11,7 +11,7 @@
 
 ## 非 Mac 環境開發與 CI 驗證
 
-本專案使用 **XcodeGen**（`project.yml`）進行宣告式專案管理，並透過 **GitHub Actions (`macos-27`)** 自動產生 `.xcodeproj`、執行 `xcodebuild` 編譯與離屏 Metal / XCTest 單元測試。
+本專案使用 **XcodeGen**（`project.yml`）進行宣告式專案管理，並透過 **GitHub Actions (`xcode-27` / macOS 27)** 自動產生 `.xcodeproj`、執行 `xcodebuild` 編譯與離屏 Metal / XCTest 單元測試。
 
 ## 開源授權
 

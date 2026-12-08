@@ -9,10 +9,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: YES
-    CODE_SIGN_IDENTITY: ""
-    CODE_SIGNING_REQUIRED: NO
 
 targets:
   Halation:
@@ -22,14 +19,17 @@ targets:
       - path: Halation
         excludes:
           - "**/*.md"
+          - "App/Info.plist"
+    scheme:
+      testTargets:
+        - HalationTests
     info:
       path: Halation/App/Info.plist
       properties:
         CFBundleDisplayName: Halation
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
-        UILaunchScreen:
-          UIColorName: ""
+        UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSCameraUsageDescription: "Halation needs camera access to preview film simulations and capture photos."
@@ -39,7 +39,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.halation.camera
         DEVELOPMENT_ASSET_PATHS: ""
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
   HalationTests:
     type: bundle.unit-test
