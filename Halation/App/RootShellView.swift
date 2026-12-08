@@ -1,36 +1,82 @@
 import SwiftUI
 
-// Root container providing the dark chassis backdrop and floating Liquid Glass controls.
+/// Root container routing between permission onboarding, live retro camera view, and gallery sheet.
 struct RootShellView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var coordinator = CameraCoordinator()
+    @State private var showGallery = false
+
     var body: some View {
-        ZStack {
-            Color(red: 0.08, green: 0.08, blue: 0.09)
-                .ignoresSafeArea()
-
-            VStack(spacing: 24) {
-                Spacer()
-
-                Text("HALATION")
-                    .font(.system(.title2, design: .monospaced, weight: .semibold))
-                    .tracking(4)
-                    .foregroundStyle(.white.opacity(0.9))
-
-                Spacer()
-
-                GlassEffectContainer {
-                    HStack(spacing: 16) {
-                        Image(systemName: "camera.aperture")
-                            .font(.title3)
-                            .padding(14)
-                            .glassEffect()
-
-                        Image(systemName: "dial.medium")
-                            .font(.title3)
-                            .padding(14)
-                            .glassEffect()
+        Group {
+            switch coordinator.permissionManager.readiness {
+            case .readyFull, .readyLimited:
+                CameraBodyView(
+                    controlState: coordinator.controlState,
+                    onCapture: { _ in
+                        Task {
+                            await coordinator.captureAndSave()
+                        }
+                    },
+                    onOpenGallery: {
+                        showGallery = true
+                    },
+                    onTapFocus: { normalizedPoint in
+                        coordinator.cameraManager.focusAndExpose(at: normalizedPoint)
                     }
+                ) {
+                    MetalViewfinderView(
+                        pipeline: coordinator.pipeline,
+                        frameSource: coordinator.liveFrames,
+                        parametersProvider: { [coordinator] in
+                            coordinator.currentRenderParameters()
+                        }
+                    )
                 }
-                .padding(.bottom, 24)
+                .task {
+                    await coordinator.startCameraIfAuthorized()
+                }
+                .onDisappear {
+                    coordinator.stopCamera()
+                }
+                .sheet(isPresented: $showGallery) {
+                    GalleryView(
+                        photoLibraryService: coordinator.photoLibraryService,
+                        isLimitedAccess: coordinator.permissionManager.readiness == .readyLimited
+                    )
+                }
+
+            case .needsOnboarding, .cameraBlocked, .photosBlocked:
+                PermissionGateView(
+                    readiness: coordinator.permissionManager.readiness,
+                    onRequestAccess: {
+                        Task {
+                            await coordinator.permissionManager.requestAllPermissions()
+                        }
+                    }
+                )
+                .onAppear {
+                    showGallery = false
+                }
+            }
+        }
+        .alert("Notice", isPresented: Binding(
+            get: { coordinator.lastErrorMessage != nil },
+            set: { if !$0 { coordinator.lastErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {
+                coordinator.lastErrorMessage = nil
+            }
+        } message: {
+            Text(coordinator.lastErrorMessage ?? "")
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                coordinator.permissionManager.refresh()
+                Task {
+                    await coordinator.startCameraIfAuthorized()
+                }
+            } else if newPhase == .background {
+                coordinator.stopCamera()
             }
         }
     }
