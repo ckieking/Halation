@@ -6,6 +6,8 @@
 </p>
 
 > A retro film camera app designed for iOS, bringing real-time film color previews, tactile camera controls, and direct photo library saving.
+>
+> **Version:** `0.1.0 Beta`
 
 ---
 
