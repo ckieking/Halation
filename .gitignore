@@ -14,6 +14,9 @@ build/
 # XcodeGen generated files & CI logs
 Halation/App/Info.plist
 xcodebuild.log
+.swiftpm/
+package/
+ipa_output/
 
 # macOS & Linux
 .DS_Store

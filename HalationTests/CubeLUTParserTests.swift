@@ -1,6 +1,10 @@
 import Foundation
 import Testing
+#if canImport(Halation)
 @testable import Halation
+#else
+@testable import HalationFilterEngine
+#endif
 
 @Suite("CubeLUTParser")
 struct CubeLUTParserTests {
@@ -53,7 +57,7 @@ struct CubeLUTParserTests {
 
     @Test("All bundled film stock .cube resources parse cleanly")
     func bundledFilmLUTsExistAndParse() throws {
-        let bundle = Bundle(for: HalationRenderPipeline.self)
+        let bundle = HalationRenderPipeline.resourceBundle
         for stock in FilmStock.allStocks {
             let url = try #require(bundle.url(forResource: stock.lutResourceName, withExtension: "cube"))
             let lut = try CubeLUTParser.parse(contentsOf: url)

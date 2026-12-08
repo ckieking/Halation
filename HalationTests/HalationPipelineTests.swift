@@ -2,7 +2,11 @@ import CoreGraphics
 import Foundation
 import Metal
 import Testing
+#if canImport(Halation)
 @testable import Halation
+#else
+@testable import HalationFilterEngine
+#endif
 
 @Suite("HalationRenderPipeline")
 struct HalationPipelineTests {

@@ -1,5 +1,9 @@
 import Testing
+#if canImport(Halation)
 @testable import Halation
+#else
+@testable import HalationFilterEngine
+#endif
 
 @Suite("RenderParameters")
 struct RenderParametersTests {

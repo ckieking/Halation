@@ -50,6 +50,14 @@ public final class HalationRenderPipeline: @unchecked Sendable {
     private var lutCache: [FilmStockID: CachedLUT] = [:]
     private var scratchPool: [TextureKey: [ScratchSet]] = [:]
 
+    static var resourceBundle: Bundle {
+        #if SWIFT_PACKAGE
+        return Bundle.module
+        #else
+        return Bundle(for: HalationRenderPipeline.self)
+        #endif
+    }
+
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
         guard let device, let queue = device.makeCommandQueue() else {
             throw HalationPipelineError.metalUnavailable
@@ -58,6 +66,16 @@ public final class HalationRenderPipeline: @unchecked Sendable {
         self.commandQueue = queue
 
         let library: MTLLibrary
+        #if SWIFT_PACKAGE
+        if let shaderURL = Bundle.module.url(forResource: "HalationShaders", withExtension: "metal"),
+           let source = try? String(contentsOf: shaderURL, encoding: .utf8) {
+            library = try device.makeLibrary(source: source, options: nil)
+        } else if let defaultLib = device.makeDefaultLibrary() {
+            library = defaultLib
+        } else {
+            throw HalationPipelineError.libraryLoadFailed
+        }
+        #else
         if let bundleLib = try? device.makeDefaultLibrary(bundle: Bundle(for: HalationRenderPipeline.self)) {
             library = bundleLib
         } else if let defaultLib = device.makeDefaultLibrary() {
@@ -65,6 +83,7 @@ public final class HalationRenderPipeline: @unchecked Sendable {
         } else {
             throw HalationPipelineError.libraryLoadFailed
         }
+        #endif
 
         self.extractPipeline = try Self.makeComputePipeline(device: device, library: library, functionName: "halationExtractKernel")
         self.downsamplePipeline = try Self.makeComputePipeline(device: device, library: library, functionName: "downsampleQuarterKernel")
@@ -93,7 +112,7 @@ public final class HalationRenderPipeline: @unchecked Sendable {
             return existing
         }
 
-        let searchBundles = [bundle, Bundle(for: HalationRenderPipeline.self), Bundle.main].compactMap { $0 }
+        let searchBundles = [bundle, Self.resourceBundle, Bundle(for: HalationRenderPipeline.self), Bundle.main].compactMap { $0 }
         var foundURL: URL?
         for candidateBundle in searchBundles {
             if let url = candidateBundle.url(forResource: stock.lutResourceName, withExtension: "cube") {
