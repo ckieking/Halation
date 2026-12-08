@@ -17,11 +17,8 @@ let package = Package(
         .target(
             name: "HalationFilterEngine",
             path: "Halation",
-            exclude: [
-                "App",
-                "CameraCore",
-                "PhotoGallery",
-                "RetroUI"
+            sources: [
+                "FilterEngine"
             ],
             resources: [
                 .process("Resources/LUTs"),
@@ -32,11 +29,10 @@ let package = Package(
             name: "HalationFilterEngineTests",
             dependencies: ["HalationFilterEngine"],
             path: "HalationTests",
-            exclude: [
-                "HalationBootstrapTests.swift",
-                "PermissionManagerTests.swift",
-                "RetroUITests.swift",
-                "CameraCoordinatorTests.swift"
+            sources: [
+                "CubeLUTParserTests.swift",
+                "HalationPipelineTests.swift",
+                "RenderParametersTests.swift"
             ]
         )
     ]

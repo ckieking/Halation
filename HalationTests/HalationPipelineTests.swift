@@ -2,10 +2,10 @@ import CoreGraphics
 import Foundation
 import Metal
 import Testing
-#if canImport(Halation)
-@testable import Halation
-#else
+#if SWIFT_PACKAGE
 @testable import HalationFilterEngine
+#else
+@testable import Halation
 #endif
 
 @Suite("HalationRenderPipeline")

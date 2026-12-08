@@ -34,6 +34,15 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Build iOS app and test targets (no simulator)
+        run: |
+          xcodebuild build-for-testing \
+            -project Halation.xcodeproj \
+            -scheme Halation \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee xcodebuild.log
+
       - name: Archive iOS App (unsigned)
         run: |
           xcodebuild archive \
@@ -46,19 +55,25 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_ALLOWED=NO \
-            | tee xcodebuild.log
+            | tee -a xcodebuild.log
 
       - name: Package unsigned IPA
+        id: package
         run: |
+          rm -rf package ipa_output
           mkdir -p package/Payload ipa_output
-          cp -r build/Halation.xcarchive/Products/Applications/Halation.app package/Payload/
-          (cd package && zip -r ../ipa_output/Halation-0.1.0-beta.ipa Payload)
+          cp -a build/Halation.xcarchive/Products/Applications/Halation.app package/Payload/
+          APP_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" package/Payload/Halation.app/Info.plist)
+          IPA_NAME="Halation-${APP_VERSION}-beta.ipa"
+          (cd package && zip -ry "../ipa_output/${IPA_NAME}" Payload)
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+          echo "ipa_path=ipa_output/${IPA_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Halation-0.1.0-beta-IPA
-          path: ipa_output/Halation-0.1.0-beta.ipa
+          name: ${{ steps.package.outputs.ipa_name }}
+          path: ${{ steps.package.outputs.ipa_path }}
 
       - name: Upload xcodebuild log on failure
         if: failure()
