@@ -1,5 +1,9 @@
 import Testing
+#if SWIFT_PACKAGE
+@testable import HalationFilterEngine
+#else
 @testable import Halation
+#endif
 
 @Suite("RenderParameters")
 struct RenderParametersTests {

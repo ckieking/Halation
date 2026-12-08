@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  build-and-test:
-    name: Build & Test on Xcode 27 (macOS 27)
+  test-and-package:
+    name: Swift Test & Archive IPA on Xcode 27 (macOS 27)
     runs-on: xcode-27
 
     defaults:
@@ -23,6 +23,10 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
+          swift --version
+
+      - name: Run core filter unit tests without simulator
+        run: swift test
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -30,42 +34,46 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Select available iPhone Simulator
-        id: sim
+      - name: Build iOS app and test targets (no simulator)
         run: |
-          UDID=$(python3 - <<'EOF'
-          import json, re, subprocess, sys
-
-          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
-          data = json.loads(raw)
-          candidates = []
-          for runtime, devices in data.get("devices", {}).items():
-              m = re.search(r"iOS-(\d+)-(\d+)(?:-(\d+))?$", runtime)
-              if not m:
-                  continue
-              ver = tuple(int(x or 0) for x in m.groups())
-              if ver < (26, 0, 0):
-                  continue
-              for dev in devices:
-                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
-                      candidates.append((ver, dev["name"], dev["udid"]))
-          if not candidates:
-              raise SystemExit("No available iPhone simulator (>= iOS 26.0) found")
-          candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
-          print(f"Selected simulator: {candidates[0][1]} (iOS {'.'.join(map(str, candidates[0][0]))})", file=sys.stderr, flush=True)
-          print(candidates[0][2])
-          EOF
-          )
-          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-
-      - name: Build and run unit tests
-        run: |
-          xcodebuild test \
+          xcodebuild build-for-testing \
             -project Halation.xcodeproj \
             -scheme Halation \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -destination "generic/platform=iOS Simulator" \
             CODE_SIGNING_ALLOWED=NO \
             | tee xcodebuild.log
+
+      - name: Archive iOS App (unsigned)
+        run: |
+          xcodebuild archive \
+            -project Halation.xcodeproj \
+            -scheme Halation \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/Halation.xcarchive \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee -a xcodebuild.log
+
+      - name: Package unsigned IPA
+        id: package
+        run: |
+          rm -rf package ipa_output
+          mkdir -p package/Payload ipa_output
+          cp -a build/Halation.xcarchive/Products/Applications/Halation.app package/Payload/
+          APP_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" package/Payload/Halation.app/Info.plist)
+          IPA_NAME="Halation-${APP_VERSION}-beta.ipa"
+          (cd package && zip -ry "../ipa_output/${IPA_NAME}" Payload)
+          echo "ipa_name=${IPA_NAME}" >> "$GITHUB_OUTPUT"
+          echo "ipa_path=ipa_output/${IPA_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.ipa_name }}
+          path: ${{ steps.package.outputs.ipa_path }}
 
       - name: Upload xcodebuild log on failure
         if: failure()

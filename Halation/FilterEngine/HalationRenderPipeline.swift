@@ -50,6 +50,14 @@ public final class HalationRenderPipeline: @unchecked Sendable {
     private var lutCache: [FilmStockID: CachedLUT] = [:]
     private var scratchPool: [TextureKey: [ScratchSet]] = [:]
 
+    static var resourceBundle: Bundle {
+        #if SWIFT_PACKAGE
+        return Bundle.module
+        #else
+        return Bundle(for: HalationRenderPipeline.self)
+        #endif
+    }
+
     public init(device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
         guard let device, let queue = device.makeCommandQueue() else {
             throw HalationPipelineError.metalUnavailable
@@ -58,8 +66,12 @@ public final class HalationRenderPipeline: @unchecked Sendable {
         self.commandQueue = queue
 
         let library: MTLLibrary
-        if let bundleLib = try? device.makeDefaultLibrary(bundle: Bundle(for: HalationRenderPipeline.self)) {
+        if let bundleLib = try? device.makeDefaultLibrary(bundle: Self.resourceBundle) {
             library = bundleLib
+        } else if let shaderURL = Self.resourceBundle.url(forResource: "HalationShaders", withExtension: "metal"),
+                  let source = try? String(contentsOf: shaderURL, encoding: .utf8),
+                  let compiledLib = try? device.makeLibrary(source: source, options: nil) {
+            library = compiledLib
         } else if let defaultLib = device.makeDefaultLibrary() {
             library = defaultLib
         } else {
@@ -93,7 +105,7 @@ public final class HalationRenderPipeline: @unchecked Sendable {
             return existing
         }
 
-        let searchBundles = [bundle, Bundle(for: HalationRenderPipeline.self), Bundle.main].compactMap { $0 }
+        let searchBundles = [bundle, Self.resourceBundle, Bundle.main].compactMap { $0 }
         var foundURL: URL?
         for candidateBundle in searchBundles {
             if let url = candidateBundle.url(forResource: stock.lutResourceName, withExtension: "cube") {
