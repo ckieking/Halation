@@ -1,0 +1,17 @@
+# Xcode & Swift
+*.xcodeproj
+!*.xcodeproj/project.pbxproj
+*.xcworkspace
+!*.xcworkspace/contents.xcworkspacedata
+xcuserdata/
+DerivedData/
+build/
+.build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS & Linux
+.DS_Store
+*~
+*.swp
