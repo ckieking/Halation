@@ -1,18 +1,73 @@
 # Halation
 
-**Halation** 是一款為 iOS 打造的純粹復古底片拍攝相機 App，專注於真實底片光學高光溢散（Halation）、3D LUT 色彩風格、亮度權重有機顆粒，以及結合擬真復古機身與 iOS 原生 Liquid Glass 設計語言的操作體驗。
+<p align="center">
+  <b>English</b> &nbsp;|&nbsp;
+  <a href="README.zh-TW.md">繁體中文</a>
+</p>
 
-## 核心特色
+> A retro film camera app designed for iOS, bringing real-time film color previews, tactile camera controls, and direct photo library saving.
 
-- **混合式底片濾鏡管線**：3D LUT (`.cube`) 色彩映射 + 自訂 Metal Shader 光學特效（Linear RGB 高光提取、分離式高斯模糊 Halation、有機顆粒、暗角、邊緣色差、漏光與 LED 日期印記）。
-- **Hybrid 參數控制策略**：主畫面保留拿起來就能拍的直覺底片機操作，點開進階抽屜可即時微調光學參數並一鍵還原。
-- **擬真復古機身 + Liquid Glass**：融合金屬拉絲與荔枝皮革質感機身，並於懸浮控制層與相簿瀏覽器採用 iOS 原生 `GlassEffectContainer` 與 `.glassEffect()`。
-- **純淨隱私設計**：僅請求相機與相簿讀寫權限（支援 Limited Photo Access），不申請麥克風、定位或跨 App 追蹤。
+---
 
-## 非 Mac 環境開發與 CI 驗證
+## Features
 
-本專案使用 **XcodeGen**（`project.yml`）進行宣告式專案管理，並透過 **GitHub Actions (`xcode-27` / macOS 27)** 自動產生 `.xcodeproj`、執行 `xcodebuild` 編譯與離屏 Metal / XCTest 單元測試。
+### 1. Real-Time Film Camera & Presets
+- **Live Viewfinder Preview**: Preview film tones, grain, and framing directly in the viewfinder before pressing the shutter.
+- **Four Film Presets**: Includes `Cine 800T`, `Daylight 400`, `Emerald 200`, and `Mono 400` covering tungsten night scenes, warm daylight, crisp outdoor tones, and monochrome photography.
+- **Aspect Ratios & Date Stamp**: Switch between `3:2`, `4:3`, `1:1`, and `16:9` framing, toggle composition grid lines, and optionally print a classic amber date stamp onto the corner of captured photos.
 
-## 開源授權
+### 2. Tactile Controls & Optional Tuning
+- **Quick-Access Shooting Controls**: Adjust flash mode (`Auto` / `On` / `Off`), exposure compensation (`-2.0` to `+2.0 EV`), tap-to-focus, and film presets directly from the camera body.
+- **Haptic Feedback**: Physical-style shutter click and dial detent feedback powered by iOS haptics.
+- **Expandable Tuning Panel**: Keep the main screen clean for point-and-shoot use, or open the tuning drawer to adjust glow, grain, vignette, color fringing, and light leaks with one-tap reset.
 
-本專案採用 **Mozilla Public License 2.0 (MPL 2.0)** 授權，詳見 [LICENSE](LICENSE) 與 [NOTICE](NOTICE)。
+### 3. Photo Library & Privacy
+- **Direct Saving & In-App Gallery**: Captured photos are saved directly to a dedicated `Halation` album in your system Photos library and can be viewed, shared, or deleted from the corner gallery button.
+- **Limited Access Support**: Works smoothly even when you only grant access to selected photos in iOS.
+- **Minimal Permissions**: Requests only Camera and Photo Library access—no microphone, location tracking, or analytics.
+
+---
+
+## 🛠️ Build & Packaging Guide
+
+The project uses **XcodeGen (`project.yml`)** and **GitHub Actions** CI workflows to generate the Xcode project and run builds and tests.
+
+### Method A: Build via GitHub Actions (Recommended, no local Mac needed)
+1. Fork or push this repository to GitHub.
+2. Open the **Actions** tab in your GitHub repository.
+3. Wait for or manually trigger the **iOS CI** workflow (`xcode-27` / macOS 27) to generate the project, build the app, and run unit tests.
+
+### Method B: Build Locally on macOS with Xcode
+```bash
+# Install xcodegen (if not already installed)
+brew install xcodegen
+
+# Generate Xcode project
+xcodegen generate
+
+# Open project in Xcode for debugging or device installation
+open Halation.xcodeproj
+```
+
+---
+
+## Project Structure
+
+```text
+Halation/
+├── Halation/
+│   ├── App/                 # App entry point and privacy manifest
+│   ├── CameraCore/          # Camera session, permissions, and photo library service
+│   ├── FilterEngine/        # Film presets, 3D LUT loader, Metal filters, and date stamp
+│   ├── RetroUI/             # Camera body layout, dials, shutter button, and tuning drawer
+│   └── Resources/           # Bundled .cube film LUTs
+├── HalationTests/           # Unit tests for filters, permissions, and UI components
+├── project.yml              # XcodeGen configuration
+└── .github/workflows/       # macOS 27 CI workflow
+```
+
+---
+
+## License
+
+This project is licensed under the **Mozilla Public License 2.0 (MPL-2.0)**. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for details.
