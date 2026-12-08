@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 import Photos
-import UIKit
 import UniformTypeIdentifiers
 
 public enum PhotoLibraryError: Error, Sendable {
@@ -12,9 +12,12 @@ public enum PhotoLibraryError: Error, Sendable {
     case saveFailed(Error?)
 }
 
-/// Manages saving processed film captures into the dedicated "Halation" album and reading gallery assets.
+/// Manages saving processed film captures into the dedicated "Halation" album (when full access is granted)
+/// and reading/deleting gallery assets with Limited Photo Library support.
 public final class PhotoLibraryService: @unchecked Sendable {
     public static let albumTitle = "Halation"
+
+    private let albumLock = NSLock()
 
     public init() {}
 
@@ -28,35 +31,65 @@ public final class PhotoLibraryService: @unchecked Sendable {
         }
 
         let jpegData = try encodeJPEGData(cgImage: cgImage, orientation: orientation)
-        let album = try await fetchOrCreateAlbum()
 
-        var createdIdentifier: String?
-        try await PHPhotoLibrary.shared().performChanges {
-            let request = PHAssetCreationRequest.forAsset()
-            request.addResource(with: .photo, data: jpegData, options: nil)
-            if let placeholder = request.placeholderForCreatedAsset {
-                createdIdentifier = placeholder.localIdentifier
-                if let albumChange = PHAssetCollectionChangeRequest(for: album) {
-                    albumChange.addAssets([placeholder] as NSArray)
-                }
-            }
+        // Custom album creation and membership are only permitted under full authorization.
+        let targetAlbum: PHAssetCollection? = if status == .authorized {
+            try await fetchOrCreateAlbum()
+        } else {
+            nil
         }
 
-        guard let createdIdentifier else {
+        let identifierBox = OSAllocatedUnfairLock<String?>(initialState: nil)
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                PHPhotoLibrary.shared().performChanges({
+                    let request = PHAssetCreationRequest.forAsset()
+                    request.addResource(with: .photo, data: jpegData, options: nil)
+                    if let placeholder = request.placeholderForCreatedAsset {
+                        let localID = placeholder.localIdentifier
+                        identifierBox.withLock { $0 = localID }
+                        if let targetAlbum,
+                           let albumChange = PHAssetCollectionChangeRequest(for: targetAlbum) {
+                            albumChange.addAssets([placeholder] as NSArray)
+                        }
+                    }
+                }, completionHandler: { success, error in
+                    if success {
+                        continuation.resume()
+                    } else {
+                        continuation.resume(throwing: PhotoLibraryError.saveFailed(error))
+                    }
+                })
+            }
+        } catch let libError as PhotoLibraryError {
+            throw libError
+        } catch {
+            throw PhotoLibraryError.saveFailed(error)
+        }
+
+        guard let createdIdentifier = identifierBox.withLock({ $0 }) else {
             throw PhotoLibraryError.saveFailed(nil)
         }
         return createdIdentifier
     }
 
     public func fetchHalationAssets() -> [PHAsset] {
-        guard let album = findExistingAlbum() else {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
             return []
         }
+
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
 
-        let result = PHAsset.fetchAssets(in: album, options: options)
+        let result: PHFetchResult<PHAsset>
+        if status == .authorized, let album = findExistingAlbum() {
+            result = PHAsset.fetchAssets(in: album, options: options)
+        } else {
+            result = PHAsset.fetchAssets(with: .image, options: options)
+        }
+
         var assets: [PHAsset] = []
         assets.reserveCapacity(result.count)
         result.enumerateObjects { asset, _, _ in
@@ -67,12 +100,25 @@ public final class PhotoLibraryService: @unchecked Sendable {
 
     public func deleteAssets(_ assets: [PHAsset]) async throws {
         guard !assets.isEmpty else { return }
-        try await PHPhotoLibrary.shared().performChanges {
-            PHAssetChangeRequest.deleteAssets(assets as NSArray)
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            throw PhotoLibraryError.unauthorized
+        }
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.deleteAssets(assets as NSArray)
+            }, completionHandler: { success, error in
+                if success {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: PhotoLibraryError.saveFailed(error))
+                }
+            })
         }
     }
 
-    private func encodeJPEGData(
+    public func encodeJPEGData(
         cgImage: CGImage,
         orientation: CGImagePropertyOrientation
     ) throws -> Data {
@@ -100,22 +146,31 @@ public final class PhotoLibraryService: @unchecked Sendable {
     private func findExistingAlbum() -> PHAssetCollection? {
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "title = %@", Self.albumTitle)
-        let collections = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: options)
+        let collections = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: options)
         return collections.firstObject
     }
 
     private func fetchOrCreateAlbum() async throws -> PHAssetCollection {
-        if let existing = findExistingAlbum() {
+        if let existing = albumLock.withLock({ findExistingAlbum() }) {
             return existing
         }
 
-        var placeholderID: String?
-        try await PHPhotoLibrary.shared().performChanges {
-            let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.albumTitle)
-            placeholderID = request.placeholderForCreatedAssetCollection.localIdentifier
+        let placeholderBox = OSAllocatedUnfairLock<String?>(initialState: nil)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            PHPhotoLibrary.shared().performChanges({
+                let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.albumTitle)
+                let id = request.placeholderForCreatedAssetCollection.localIdentifier
+                placeholderBox.withLock { $0 = id }
+            }, completionHandler: { success, error in
+                if success {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: error ?? PhotoLibraryError.albumCreationFailed)
+                }
+            })
         }
 
-        guard let placeholderID,
+        guard let placeholderID = placeholderBox.withLock({ $0 }),
               let created = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [placeholderID], options: nil).firstObject else {
             throw PhotoLibraryError.albumCreationFailed
         }

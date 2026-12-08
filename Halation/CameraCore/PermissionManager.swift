@@ -85,6 +85,7 @@ public struct SystemPermissionProvider: PermissionProviding {
 public final class PermissionManager {
     public private(set) var cameraState: CameraAccessState
     public private(set) var photoState: PhotoLibraryAccessState
+    private var isRequesting = false
 
     private let provider: any PermissionProviding
 
@@ -120,6 +121,10 @@ public final class PermissionManager {
     }
 
     public func requestAllPermissions() async {
+        guard !isRequesting else { return }
+        isRequesting = true
+        defer { isRequesting = false }
+
         if cameraState == .notDetermined {
             cameraState = await provider.requestCameraAccess()
         } else {
@@ -132,6 +137,8 @@ public final class PermissionManager {
             } else {
                 photoState = provider.currentPhotoStatus()
             }
+        } else {
+            photoState = provider.currentPhotoStatus()
         }
     }
 }

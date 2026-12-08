@@ -35,16 +35,17 @@ public struct CameraLensOption: Equatable, Identifiable, Sendable {
 public enum CameraSessionError: Error, Sendable {
     case cameraUnavailable
     case configurationFailed
-    case captureInProgress
+    case sessionNotRunning
+    case unsupportedPhotoFormat
     case invalidPhotoBuffer
 }
 
 /// Manages AVFoundation camera capture, live BGRA preview frames, and full-resolution photo capture.
 public final class CameraSessionManager: NSObject, @unchecked Sendable {
-    public let session = AVCaptureSession()
-
+    private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "io.halation.camera.session")
     private let videoOutputQueue = DispatchQueue(label: "io.halation.camera.video")
+    private let ciContext = CIContext()
 
     private var videoInput: AVCaptureDeviceInput?
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -52,12 +53,13 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
 
     private let lock = NSLock()
     private var isConfigured = false
-    private var availableLensesCache: [CameraLensOption] = []
-    private var currentLensID: String?
+    private var _onVideoFrame: (@Sendable (CVPixelBuffer) -> Void)?
     private var photoContinuations: [Int64: CheckedContinuation<CGImage, Error>] = [:]
-    private var nextCaptureID: Int64 = 1
 
-    public var onVideoFrame: (@Sendable (CVPixelBuffer) -> Void)?
+    public var onVideoFrame: (@Sendable (CVPixelBuffer) -> Void)? {
+        get { lock.withLock { _onVideoFrame } }
+        set { lock.withLock { _onVideoFrame = newValue } }
+    }
 
     public override init() {
         super.init()
@@ -69,7 +71,7 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
             mediaType: .video,
             position: .back
         )
-        let options = discovery.devices.map { device -> CameraLensOption in
+        return discovery.devices.map { device in
             let zoomLabel: String
             switch device.deviceType {
             case .builtInUltraWideCamera: zoomLabel = "0.5x"
@@ -84,10 +86,6 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
                 zoomFactorLabel: zoomLabel
             )
         }
-        lock.withLock {
-            availableLensesCache = options
-        }
-        return options
     }
 
     public func startSession() async throws {
@@ -98,7 +96,7 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
                     return
                 }
                 do {
-                    try self.configureIfNeededLocked()
+                    try self.configureIfNeededLocked(initialDevice: nil)
                     if !self.session.isRunning {
                         self.session.startRunning()
                     }
@@ -131,32 +129,46 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
                     return
                 }
 
-                self.session.beginConfiguration()
-                defer { self.session.commitConfiguration() }
-
-                if let existing = self.videoInput {
-                    self.session.removeInput(existing)
+                if !self.isConfigured {
+                    do {
+                        try self.configureIfNeededLocked(initialDevice: targetDevice)
+                        continuation.resume()
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                    return
                 }
 
+                let newInput: AVCaptureDeviceInput
                 do {
-                    let newInput = try AVCaptureDeviceInput(device: targetDevice)
-                    guard self.session.canAddInput(newInput) else {
-                        if let existing = self.videoInput, self.session.canAddInput(existing) {
-                            self.session.addInput(existing)
-                        }
-                        continuation.resume(throwing: CameraSessionError.configurationFailed)
-                        return
-                    }
-                    self.session.addInput(newInput)
-                    self.videoInput = newInput
-                    self.lock.withLock {
-                        self.currentLensID = lens.id
-                    }
-                    self.applyPortraitRotation(to: self.videoOutput.connection(with: .video))
-                    self.applyPortraitRotation(to: self.photoOutput.connection(with: .video))
-                    continuation.resume()
+                    newInput = try AVCaptureDeviceInput(device: targetDevice)
                 } catch {
                     continuation.resume(throwing: error)
+                    return
+                }
+
+                var switched = false
+                self.session.beginConfiguration()
+                let previousInput = self.videoInput
+                if let previousInput {
+                    self.session.removeInput(previousInput)
+                }
+
+                if self.session.canAddInput(newInput) {
+                    self.session.addInput(newInput)
+                    self.videoInput = newInput
+                    self.applyPortraitRotation(to: self.videoOutput.connection(with: .video))
+                    self.applyPortraitRotation(to: self.photoOutput.connection(with: .video))
+                    switched = true
+                } else if let previousInput, self.session.canAddInput(previousInput) {
+                    self.session.addInput(previousInput)
+                }
+                self.session.commitConfiguration()
+
+                if switched {
+                    continuation.resume()
+                } else {
+                    continuation.resume(throwing: CameraSessionError.configurationFailed)
                 }
             }
         }
@@ -195,8 +207,21 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
                     return
                 }
 
+                guard self.isConfigured,
+                      self.session.isRunning,
+                      self.photoOutput.connection(with: .video)?.isActive == true else {
+                    continuation.resume(throwing: CameraSessionError.sessionNotRunning)
+                    return
+                }
+
+                let bgraFormat = kCVPixelFormatType_32BGRA
+                guard self.photoOutput.availablePhotoPixelFormatTypes.contains(bgraFormat) else {
+                    continuation.resume(throwing: CameraSessionError.unsupportedPhotoFormat)
+                    return
+                }
+
                 let settings = AVCapturePhotoSettings(format: [
-                    kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
+                    kCVPixelBufferPixelFormatTypeKey as String: Int(bgraFormat)
                 ])
                 if self.photoOutput.supportedFlashModes.contains(flashMode.avFlashMode) {
                     settings.flashMode = flashMode.avFlashMode
@@ -212,29 +237,43 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
         }
     }
 
-    private func configureIfNeededLocked() throws {
+    private func configureIfNeededLocked(initialDevice: AVCaptureDevice?) throws {
         if isConfigured { return }
 
-        let defaultDevice = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        let targetDevice = initialDevice
+            ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
             ?? AVCaptureDevice.default(for: .video)
-        guard let device = defaultDevice else {
+        guard let device = targetDevice else {
             throw CameraSessionError.cameraUnavailable
         }
 
+        let input = try AVCaptureDeviceInput(device: device)
+
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
+        var addedInput = false
+        var addedVideoOutput = false
+        var addedPhotoOutput = false
+        var committed = false
+        defer {
+            if !committed {
+                if addedPhotoOutput { session.removeOutput(photoOutput) }
+                if addedVideoOutput { session.removeOutput(videoOutput) }
+                if addedInput {
+                    session.removeInput(input)
+                    self.videoInput = nil
+                }
+                session.commitConfiguration()
+            }
+        }
 
         session.sessionPreset = .photo
 
-        let input = try AVCaptureDeviceInput(device: device)
         guard session.canAddInput(input) else {
             throw CameraSessionError.configurationFailed
         }
         session.addInput(input)
         self.videoInput = input
-        lock.withLock {
-            self.currentLensID = device.uniqueID
-        }
+        addedInput = true
 
         videoOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)
@@ -246,14 +285,18 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
             throw CameraSessionError.configurationFailed
         }
         session.addOutput(videoOutput)
+        addedVideoOutput = true
         applyPortraitRotation(to: videoOutput.connection(with: .video))
 
         guard session.canAddOutput(photoOutput) else {
             throw CameraSessionError.configurationFailed
         }
         session.addOutput(photoOutput)
+        addedPhotoOutput = true
         applyPortraitRotation(to: photoOutput.connection(with: .video))
 
+        session.commitConfiguration()
+        committed = true
         isConfigured = true
     }
 
@@ -272,7 +315,8 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        onVideoFrame?(pixelBuffer)
+        let handler = lock.withLock { _onVideoFrame }
+        handler?(pixelBuffer)
     }
 }
 
@@ -296,13 +340,28 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
             return
         }
 
-        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-        let context = CIContext()
-        guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else {
+        var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        if let exifOrientation = photo.metadata[kCGImagePropertyOrientation as String] as? Int32 {
+            ciImage = ciImage.oriented(forExifOrientation: exifOrientation)
+        }
+
+        guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else {
             continuation.resume(throwing: CameraSessionError.invalidPhotoBuffer)
             return
         }
 
         continuation.resume(returning: cgImage)
+    }
+
+    public func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+        error: Error?
+    ) {
+        let captureID = resolvedSettings.uniqueID
+        let remaining = lock.withLock { photoContinuations.removeValue(forKey: captureID) }
+        guard let remaining else { return }
+
+        remaining.resume(throwing: error ?? CameraSessionError.invalidPhotoBuffer)
     }
 }
