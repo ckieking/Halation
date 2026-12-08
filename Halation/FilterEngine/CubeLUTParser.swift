@@ -32,6 +32,12 @@ public struct CubeLUTData: Equatable, Sendable {
     }
 
     public func makeTexture(device: MTLDevice) -> MTLTexture? {
+        guard dimension >= 2,
+              dimension <= 65,
+              values.count == dimension * dimension * dimension else {
+            return nil
+        }
+
         let descriptor = MTLTextureDescriptor()
         descriptor.textureType = .type3D
         descriptor.pixelFormat = .rgba16Float
@@ -100,15 +106,17 @@ public enum CubeLUTParser {
                 continue
             }
 
-            if line.hasPrefix("TITLE") {
+            let tokens = line.split(whereSeparator: { $0.isWhitespace })
+            guard let keyword = tokens.first else { continue }
+
+            if keyword == "TITLE" {
                 let rawTitle = line.dropFirst("TITLE".count).trimmingCharacters(in: .whitespaces)
                 title = rawTitle.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
                 continue
             }
 
-            if line.hasPrefix("LUT_3D_SIZE") {
-                let parts = line.split(whereSeparator: { $0.isWhitespace })
-                guard parts.count == 2, let parsed = Int(parts[1]) else {
+            if keyword == "LUT_3D_SIZE" {
+                guard tokens.count == 2, let parsed = Int(tokens[1]) else {
                     throw CubeLUTError.malformedLine(line)
                 }
                 guard parsed >= 2 && parsed <= 65 else {
@@ -119,26 +127,26 @@ public enum CubeLUTParser {
                 continue
             }
 
-            if line.hasPrefix("DOMAIN_MIN") {
-                domainMin = try parseVec3(line: line, prefix: "DOMAIN_MIN")
+            if keyword == "DOMAIN_MIN" {
+                domainMin = try parseVec3(tokens: tokens, line: line)
                 continue
             }
 
-            if line.hasPrefix("DOMAIN_MAX") {
-                domainMax = try parseVec3(line: line, prefix: "DOMAIN_MAX")
+            if keyword == "DOMAIN_MAX" {
+                domainMax = try parseVec3(tokens: tokens, line: line)
                 continue
             }
 
-            // Skip unsupported 1D LUT or metadata headers gracefully if encountered before data.
-            if line.hasPrefix("LUT_1D_SIZE") {
+            // Reject 1D LUT tables since this parser exclusively constructs 3D LUT textures.
+            if keyword == "LUT_1D_SIZE" {
                 throw CubeLUTError.malformedLine(line)
             }
 
-            let components = line.split(whereSeparator: { $0.isWhitespace })
-            guard components.count == 3,
-                  let r = Float(components[0]),
-                  let g = Float(components[1]),
-                  let b = Float(components[2]) else {
+            guard tokens.count == 3,
+                  let r = Float(tokens[0]),
+                  let g = Float(tokens[1]),
+                  let b = Float(tokens[2]),
+                  r.isFinite, g.isFinite, b.isFinite else {
                 throw CubeLUTError.malformedLine(line)
             }
 
@@ -163,13 +171,12 @@ public enum CubeLUTParser {
         )
     }
 
-    private static func parseVec3(line: String, prefix: String) throws -> SIMD3<Float> {
-        let parts = line.split(whereSeparator: { $0.isWhitespace })
-        guard parts.count == 4,
-              parts[0] == prefix,
-              let x = Float(parts[1]),
-              let y = Float(parts[2]),
-              let z = Float(parts[3]) else {
+    private static func parseVec3(tokens: [Substring], line: String) throws -> SIMD3<Float> {
+        guard tokens.count == 4,
+              let x = Float(tokens[1]),
+              let y = Float(tokens[2]),
+              let z = Float(tokens[3]),
+              x.isFinite, y.isFinite, z.isFinite else {
             throw CubeLUTError.malformedLine(line)
         }
         return SIMD3<Float>(x, y, z)

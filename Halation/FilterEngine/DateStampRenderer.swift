@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 
 /// Renders an amber-red LED film date stamp onto the bottom-right corner of an image.
@@ -41,8 +42,8 @@ public enum DateStampRenderer {
         let text = formattedDateString(from: date)
 
         let font = CTFontCreateWithName("Courier-Bold" as CFString, fontSize, nil)
-        let glowColor = CGColor(colorSpace: colorSpace, components: [1.0, 0.25, 0.05, 0.78])!
-        let coreColor = CGColor(colorSpace: colorSpace, components: [1.0, 0.56, 0.16, 0.96])!
+        let glowColor = CGColor(srgbRed: 1.0, green: 0.25, blue: 0.05, alpha: 0.78)
+        let coreColor = CGColor(srgbRed: 1.0, green: 0.56, blue: 0.16, alpha: 0.96)
 
         let attributes: [CFString: Any] = [
             kCTFontAttributeName: font,

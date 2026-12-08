@@ -3,6 +3,8 @@ using namespace metal;
 
 struct HalationUniforms {
     float4 halationTint;
+    float4 lutDomainMin;
+    float4 lutDomainMax;
     float exposureEV;
     float halationIntensity;
     float halationThreshold;
@@ -40,7 +42,28 @@ static inline float hash12(float2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
-/// Pass 1: Applies exposure compensation in linear space and extracts tinted highlights above threshold.
+constant float kGaussianWeights[5] = { 0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216 };
+
+static inline float3 separableGaussianBlur(
+    texture2d<float, access::sample> inTexture,
+    uint2 gid,
+    uint2 outSize,
+    float2 axisStepUV
+) {
+    constexpr sampler linearClamp(address::clamp_to_edge, filter::linear);
+    float2 texSize = float2(float(outSize.x), float(outSize.y));
+    float2 uv = (float2(gid) + 0.5) / texSize;
+
+    float3 acc = inTexture.sample(linearClamp, uv).rgb * kGaussianWeights[0];
+    for (int i = 1; i < 5; ++i) {
+        float2 offset = float(i) * axisStepUV;
+        acc += inTexture.sample(linearClamp, uv + offset).rgb * kGaussianWeights[i];
+        acc += inTexture.sample(linearClamp, uv - offset).rgb * kGaussianWeights[i];
+    }
+    return acc;
+}
+
+/// Pass 1: Unpremultiplies input, applies exposure compensation in linear space, and extracts tinted highlights.
 kernel void halationExtractKernel(
     texture2d<float, access::read> inTexture [[texture(0)]],
     texture2d<float, access::write> linearTexture [[texture(1)]],
@@ -53,10 +76,12 @@ kernel void halationExtractKernel(
     }
 
     float4 src = inTexture.read(gid);
-    float3 linearRGB = srgbToLinear(clamp(src.rgb, 0.0, 1.0));
+    float alpha = src.a;
+    float3 unpremul = (alpha > 1e-4) ? (src.rgb / alpha) : float3(0.0);
+    float3 linearRGB = srgbToLinear(clamp(unpremul, 0.0, 1.0));
     linearRGB *= exp2(uniforms.exposureEV);
 
-    linearTexture.write(float4(linearRGB, src.a), gid);
+    linearTexture.write(float4(linearRGB, alpha), gid);
 
     float lum = luminance(linearRGB);
     float excess = max(0.0, lum - uniforms.halationThreshold);
@@ -67,9 +92,31 @@ kernel void halationExtractKernel(
     highlightTexture.write(float4(highlight, 1.0), gid);
 }
 
-/// Pass 2 & 3: Separable 9-tap Gaussian blur kernel along horizontal or vertical axis.
-constant float kGaussianWeights[5] = { 0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216 };
+/// Pass 2: Box-filters full-res highlights down to 1/4 resolution before wide Gaussian blur.
+kernel void downsampleQuarterKernel(
+    texture2d<float, access::sample> inTexture [[texture(0)]],
+    texture2d<float, access::write> outTexture [[texture(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint width = outTexture.get_width();
+    uint height = outTexture.get_height();
+    if (gid.x >= width || gid.y >= height) {
+        return;
+    }
 
+    constexpr sampler linearClamp(address::clamp_to_edge, filter::linear);
+    float2 outSize = float2(float(width), float(height));
+    float2 uv = (float2(gid) + 0.5) / outSize;
+    float2 texel = 1.0 / float2(float(inTexture.get_width()), float(inTexture.get_height()));
+
+    float3 c0 = inTexture.sample(linearClamp, uv + float2(-texel.x, -texel.y)).rgb;
+    float3 c1 = inTexture.sample(linearClamp, uv + float2( texel.x, -texel.y)).rgb;
+    float3 c2 = inTexture.sample(linearClamp, uv + float2(-texel.x,  texel.y)).rgb;
+    float3 c3 = inTexture.sample(linearClamp, uv + float2( texel.x,  texel.y)).rgb;
+    outTexture.write(float4((c0 + c1 + c2 + c3) * 0.25, 1.0), gid);
+}
+
+/// Pass 3: Horizontal separable 9-tap Gaussian blur on quarter-resolution buffer.
 kernel void gaussianBlurHorizontalKernel(
     texture2d<float, access::sample> inTexture [[texture(0)]],
     texture2d<float, access::write> outTexture [[texture(1)]],
@@ -82,21 +129,12 @@ kernel void gaussianBlurHorizontalKernel(
         return;
     }
 
-    constexpr sampler linearClamp(address::clamp_to_edge, filter::linear);
-    float2 texSize = float2(float(width), float(height));
-    float2 uv = (float2(gid) + 0.5) / texSize;
-    float stepU = uniforms.blurStepPixels / texSize.x;
-
-    float3 acc = inTexture.sample(linearClamp, uv).rgb * kGaussianWeights[0];
-    for (int i = 1; i < 5; ++i) {
-        float offset = float(i) * stepU;
-        acc += inTexture.sample(linearClamp, uv + float2(offset, 0.0)).rgb * kGaussianWeights[i];
-        acc += inTexture.sample(linearClamp, uv - float2(offset, 0.0)).rgb * kGaussianWeights[i];
-    }
-
-    outTexture.write(float4(acc, 1.0), gid);
+    float2 axisStep = float2(uniforms.blurStepPixels / float(width), 0.0);
+    float3 blurred = separableGaussianBlur(inTexture, gid, uint2(width, height), axisStep);
+    outTexture.write(float4(blurred, 1.0), gid);
 }
 
+/// Pass 4: Vertical separable 9-tap Gaussian blur on quarter-resolution buffer.
 kernel void gaussianBlurVerticalKernel(
     texture2d<float, access::sample> inTexture [[texture(0)]],
     texture2d<float, access::write> outTexture [[texture(1)]],
@@ -109,22 +147,12 @@ kernel void gaussianBlurVerticalKernel(
         return;
     }
 
-    constexpr sampler linearClamp(address::clamp_to_edge, filter::linear);
-    float2 texSize = float2(float(width), float(height));
-    float2 uv = (float2(gid) + 0.5) / texSize;
-    float stepV = uniforms.blurStepPixels / texSize.y;
-
-    float3 acc = inTexture.sample(linearClamp, uv).rgb * kGaussianWeights[0];
-    for (int i = 1; i < 5; ++i) {
-        float offset = float(i) * stepV;
-        acc += inTexture.sample(linearClamp, uv + float2(0.0, offset)).rgb * kGaussianWeights[i];
-        acc += inTexture.sample(linearClamp, uv - float2(0.0, offset)).rgb * kGaussianWeights[i];
-    }
-
-    outTexture.write(float4(acc, 1.0), gid);
+    float2 axisStep = float2(0.0, uniforms.blurStepPixels / float(height));
+    float3 blurred = separableGaussianBlur(inTexture, gid, uint2(width, height), axisStep);
+    outTexture.write(float4(blurred, 1.0), gid);
 }
 
-/// Pass 4: Composites halation glow, 3D LUT color grading, chromatic aberration, grain, vignette, and light leak.
+/// Pass 5: Composites halation glow, 3D LUT color grading, chromatic aberration, grain, vignette, and light leak.
 kernel void filmCompositeKernel(
     texture2d<float, access::sample> linearTexture [[texture(0)]],
     texture2d<float, access::sample> halationTexture [[texture(1)]],
@@ -145,11 +173,17 @@ kernel void filmCompositeKernel(
     float2 centered = uv - 0.5;
     float radialDist = length(centered);
 
+    float4 baseCenter = linearTexture.sample(linearClamp, uv);
+    float alpha = baseCenter.a;
+    if (alpha <= 1e-4) {
+        outTexture.write(float4(0.0), gid);
+        return;
+    }
+
     // Radial chromatic aberration in linear space before LUT grading.
     float caShift = uniforms.chromaticAberration * 0.0045 * (radialDist * radialDist);
     float2 caDir = (radialDist > 1e-5) ? (centered / radialDist) : float2(0.0);
 
-    float4 baseCenter = linearTexture.sample(linearClamp, uv);
     float rSample = linearTexture.sample(linearClamp, uv + caDir * caShift).r;
     float bSample = linearTexture.sample(linearClamp, uv - caDir * caShift).b;
     float3 linearColor = float3(rSample, baseCenter.g, bSample);
@@ -159,21 +193,22 @@ kernel void filmCompositeKernel(
     float3 glowClamped = clamp(glow, 0.0, 1.0);
     float3 baseClamped = clamp(linearColor, 0.0, 1.0);
     float3 halatedLinear = 1.0 - (1.0 - baseClamped) * (1.0 - glowClamped);
-    // Preserve extra HDR highlight energy above 1.0 softly.
     halatedLinear += max(linearColor - 1.0, float3(0.0));
 
-    // Convert to sRGB for 3D LUT lookup.
+    // Convert to sRGB and normalize against the LUT domain before 3D LUT lookup.
     float3 srgb = linearToSrgb(halatedLinear);
+    float3 domainSpan = max(uniforms.lutDomainMax.rgb - uniforms.lutDomainMin.rgb, float3(1e-5));
+    float3 normalizedInput = clamp((srgb - uniforms.lutDomainMin.rgb) / domainSpan, 0.0, 1.0);
 
     float lutDim = float(lutTexture.get_width());
-    float3 lutCoord = (srgb * (lutDim - 1.0) + 0.5) / lutDim;
+    float3 lutCoord = (normalizedInput * (lutDim - 1.0) + 0.5) / lutDim;
     float3 graded = lutTexture.sample(linearClamp, lutCoord).rgb;
     float3 color = mix(srgb, graded, uniforms.lutStrength);
 
     // Luminance-weighted organic film grain scaled inversely to short-edge resolution.
     float shortEdge = min(texSize.x, texSize.y);
     float grainCell = max(1.0, (shortEdge / 720.0) * uniforms.grainSize);
-    float2 grainCoord = floor(float2(gid) / grainCell) + float2(uniforms.frameSeed * 17.3, uniforms.frameSeed * 31.7);
+    float2 grainCoord = floor(float2(gid) / grainCell) + float2(uniforms.frameSeed, uniforms.frameSeed * 1.73);
     float n1 = hash12(grainCoord);
     float n2 = hash12(grainCoord + float2(57.0, 113.0));
     float gaussianApprox = (n1 + n2 - 1.0);
@@ -192,5 +227,6 @@ kernel void filmCompositeKernel(
     float vignette = 1.0 - uniforms.vignetteAmount * smoothstep(0.28, 0.85, radialDist);
     color *= clamp(vignette, 0.2, 1.0);
 
-    outTexture.write(float4(clamp(color, 0.0, 1.0), baseCenter.a), gid);
+    float3 clampedOut = clamp(color, 0.0, 1.0);
+    outTexture.write(float4(clampedOut * alpha, alpha), gid);
 }

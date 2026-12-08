@@ -10,7 +10,6 @@ struct HalationPipelineTests {
         let bytesPerRow = width * 4
         var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
 
-        // Set alpha = 255 everywhere, and place a bright white square at center.
         for y in 0..<height {
             for x in 0..<width {
                 let idx = y * bytesPerRow + x * 4
@@ -36,7 +35,7 @@ struct HalationPipelineTests {
         return try #require(ctx.makeImage())
     }
 
-    private func pixelRGBA(in image: CGImage, x: Int, y: Int) throws -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+    private func decodeRGBABytes(from image: CGImage) throws -> [UInt8] {
         let width = image.width
         let height = image.height
         let bytesPerRow = width * 4
@@ -52,17 +51,15 @@ struct HalationPipelineTests {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        let idx = y * bytesPerRow + x * 4
-        return (pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3])
+        return pixels
     }
 
-    @Test("Halation glow bleeds red-orange halo around pure white highlight")
+    @Test(
+        "Halation glow bleeds red-orange halo around pure white highlight",
+        .enabled(if: MTLCreateSystemDefaultDevice() != nil)
+    )
     func halationProducesWarmGlowAroundHighlight() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else {
-            return
-        }
-
+        let device = try #require(MTLCreateSystemDefaultDevice())
         let pipeline = try HalationRenderPipeline(device: device)
         let input = try makeHighlightTestImage()
         let stock = FilmStock.stock(for: .cine800T)
@@ -83,18 +80,20 @@ struct HalationPipelineTests {
         )
 
         let output = try pipeline.render(cgImage: input, parameters: params)
-        // Sample pixel just outside the [52, 76) highlight square.
-        let halo = try pixelRGBA(in: output, x: 49, y: 64)
-        #expect(halo.r > 20)
-        #expect(halo.r > halo.b)
+        let pixels = try decodeRGBABytes(from: output)
+        let idx = 64 * (output.width * 4) + 49 * 4
+        let r = pixels[idx]
+        let b = pixels[idx + 2]
+        #expect(r > 20)
+        #expect(r > b)
     }
 
-    @Test("Mono 400 preset produces neutral grayscale output without color cast")
+    @Test(
+        "Mono 400 preset produces neutral grayscale output without color cast",
+        .enabled(if: MTLCreateSystemDefaultDevice() != nil)
+    )
     func monoStockProducesNeutralOutput() throws {
-        guard let device = MTLCreateSystemDefaultDevice() else {
-            return
-        }
-
+        let device = try #require(MTLCreateSystemDefaultDevice())
         let pipeline = try HalationRenderPipeline(device: device)
         let input = try makeHighlightTestImage()
         let stock = FilmStock.stock(for: .mono400)
@@ -113,9 +112,13 @@ struct HalationPipelineTests {
         )
 
         let output = try pipeline.render(cgImage: input, parameters: params)
-        let center = try pixelRGBA(in: output, x: 64, y: 64)
-        #expect(abs(Int(center.r) - Int(center.g)) <= 2)
-        #expect(abs(Int(center.g) - Int(center.b)) <= 2)
+        let pixels = try decodeRGBABytes(from: output)
+        let idx = 64 * (output.width * 4) + 64 * 4
+        let r = Int(pixels[idx])
+        let g = Int(pixels[idx + 1])
+        let b = Int(pixels[idx + 2])
+        #expect(abs(r - g) <= 2)
+        #expect(abs(g - b) <= 2)
     }
 
     @Test("DateStampRenderer formats and draws warm amber stamp in bottom-right corner")
@@ -128,18 +131,20 @@ struct HalationPipelineTests {
 
         let input = try makeHighlightTestImage(width: 240, height: 180)
         let stamped = try #require(DateStampRenderer.applyingDateStamp(to: input))
+        let pixels = try decodeRGBABytes(from: stamped)
+        let stride = stamped.width * 4
 
-        // Scan bottom-right quadrant for warm orange-red pixels written by the stamp.
         var foundWarmPixel = false
-        for y in 140..<178 {
+        for y in 140..<178 where !foundWarmPixel {
             for x in 140..<238 {
-                let p = try pixelRGBA(in: stamped, x: x, y: y)
-                if p.r > 80 && p.r > p.b + 30 {
+                let idx = y * stride + x * 4
+                let r = pixels[idx]
+                let b = pixels[idx + 2]
+                if r > 80 && r > b + 30 {
                     foundWarmPixel = true
                     break
                 }
             }
-            if foundWarmPixel { break }
         }
         #expect(foundWarmPixel)
     }
