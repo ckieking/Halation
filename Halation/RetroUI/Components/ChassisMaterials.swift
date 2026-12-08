@@ -30,6 +30,7 @@ public struct BrushedMetalSurface: View {
             }
             .allowsHitTesting(false)
         }
+        .drawingGroup()
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(.white.opacity(0.14))
@@ -58,7 +59,7 @@ public struct PebbledLeatherSurface: View {
 
                 for row in 0..<rows {
                     let offsetX: CGFloat = (row % 2 == 0) ? 0 : cellSize * 0.5
-                    for col in 0..<cols {
+                    for col in -1..<cols {
                         let hash = ((row * 73856093) ^ (col * 19349663)) & 0xFF
                         let brightness = 0.05 + Double(hash) / 255.0 * 0.06
                         let x = CGFloat(col) * cellSize + offsetX
@@ -73,6 +74,7 @@ public struct PebbledLeatherSurface: View {
             }
             .allowsHitTesting(false)
         }
+        .drawingGroup()
     }
 }
 

@@ -1,5 +1,21 @@
 import SwiftUI
 
+public enum RetroLeakOption: Int, CaseIterable, Sendable, Identifiable {
+    case off = 0
+    case subtle = 1
+    case random = 2
+
+    public var id: Int { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: return "OFF"
+        case .subtle: return "SUBTLE"
+        case .random: return "RANDOM"
+        }
+    }
+}
+
 public struct RetroOpticalConfig: Equatable, Sendable {
     public var halationIntensity: Double
     public var halationRadius: Double
@@ -7,7 +23,7 @@ public struct RetroOpticalConfig: Equatable, Sendable {
     public var grainSize: Double
     public var vignetteAmount: Double
     public var chromaticAberration: Double
-    public var leakIndex: Int
+    public var leakOption: RetroLeakOption
 
     public init(
         halationIntensity: Double = 0.85,
@@ -16,7 +32,7 @@ public struct RetroOpticalConfig: Equatable, Sendable {
         grainSize: Double = 1.25,
         vignetteAmount: Double = 0.35,
         chromaticAberration: Double = 0.25,
-        leakIndex: Int = 0
+        leakOption: RetroLeakOption = .off
     ) {
         self.halationIntensity = halationIntensity
         self.halationRadius = halationRadius
@@ -24,7 +40,7 @@ public struct RetroOpticalConfig: Equatable, Sendable {
         self.grainSize = grainSize
         self.vignetteAmount = vignetteAmount
         self.chromaticAberration = chromaticAberration
-        self.leakIndex = leakIndex
+        self.leakOption = leakOption
     }
 }
 
@@ -54,24 +70,27 @@ public struct OpticalDrawerView: View {
 
                 Spacer()
 
-                GlassEffectContainer {
-                    HStack(spacing: 8) {
-                        Button("RESET") {
-                            HapticsEngine.shared.playDialDetent()
-                            onReset()
-                        }
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .buttonStyle(.glass)
-
-                        Button {
-                            onClose()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.caption.weight(.bold))
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityLabel("Close Optical Drawer")
+                // Avoid nesting .glass buttons inside an already-glass drawer container.
+                HStack(spacing: 8) {
+                    Button("RESET") {
+                        HapticsEngine.shared.playDialDetent()
+                        onReset()
                     }
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .buttonStyle(.bordered)
+                    .tint(.white.opacity(0.85))
+                    .frame(minHeight: 36)
+
+                    Button {
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .frame(minWidth: 32, minHeight: 28)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.white.opacity(0.85))
+                    .accessibilityLabel("Close Optical Drawer")
                 }
             }
 
@@ -89,10 +108,10 @@ public struct OpticalDrawerView: View {
                         .foregroundStyle(.white.opacity(0.78))
                         .frame(width: 82, alignment: .leading)
 
-                    Picker("Light Leak", selection: $config.leakIndex) {
-                        Text("OFF").tag(0)
-                        Text("SUBTLE").tag(1)
-                        Text("RANDOM").tag(2)
+                    Picker("Light Leak", selection: $config.leakOption) {
+                        ForEach(RetroLeakOption.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
                     }
                     .pickerStyle(.segmented)
                 }
@@ -119,6 +138,8 @@ private struct OpticalSliderRow: View {
 
             Slider(value: $value, in: range)
                 .tint(Color(red: 1.0, green: 0.42, blue: 0.14))
+                .accessibilityLabel(label)
+                .accessibilityValue(String(format: format, value))
 
             Text(String(format: format, value))
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))

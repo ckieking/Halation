@@ -11,16 +11,25 @@ struct RetroUITests {
         #expect(RetroFilmPresetItem.defaults.first?.id == "cine_800t")
     }
 
-    @Test("CameraBodyView mounts cleanly inside UIHostingController")
+    @Test("CameraBodyView handles empty filmPresets gracefully without crashing")
     @MainActor
-    func cameraBodyViewMounts() {
+    func cameraBodyHandlesEmptyPresets() {
         let host = UIHostingController(
-            rootView: CameraBodyView {
+            rootView: CameraBodyView(filmPresets: []) {
                 Color.black
             }
         )
         host.loadViewIfNeeded()
         #expect(host.view != nil)
+    }
+
+    @Test("ExposureDialControl steps within [-2.0, 2.0] bounds")
+    func exposureDialBounds() {
+        #expect(ExposureDialControl.steppedValue(from: -2.0, delta: -1) == -2.0)
+        #expect(ExposureDialControl.steppedValue(from: 2.0, delta: 1) == 2.0)
+        #expect(ExposureDialControl.steppedValue(from: 0.0, delta: 1) == 0.5)
+        #expect(ExposureDialControl.formattedEV(0.0) == "0.0 EV")
+        #expect(ExposureDialControl.formattedEV(0.5) == "+0.5 EV")
     }
 
     @Test("OpticalDrawerView mounts cleanly inside UIHostingController")

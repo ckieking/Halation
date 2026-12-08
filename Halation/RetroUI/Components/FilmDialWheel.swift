@@ -3,64 +3,76 @@ import SwiftUI
 /// Tactile EV exposure compensation wheel with Liquid Glass floating capsule.
 public struct ExposureDialControl: View {
     @Binding public var exposureEV: Double
-    private let steps: [Double] = [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0]
+    private static let steps: [Double] = [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0]
 
     public init(exposureEV: Binding<Double>) {
         self._exposureEV = exposureEV
     }
 
     public var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Button {
                 step(by: -1)
             } label: {
                 Image(systemName: "minus")
                     .font(.caption.weight(.bold))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 44, height: 36)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Decrease Exposure")
 
-            Text(formattedEV)
+            Text(Self.formattedEV(exposureEV))
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundStyle(
                     abs(exposureEV) > 0.01
                         ? Color(red: 1.0, green: 0.48, blue: 0.18)
                         : .white.opacity(0.9)
                 )
-                .frame(minWidth: 44)
+                .frame(minWidth: 56)
 
             Button {
                 step(by: 1)
             } label: {
                 Image(systemName: "plus")
                     .font(.caption.weight(.bold))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 44, height: 36)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Increase Exposure")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 6)
         .frame(minHeight: 44)
-        .accessibilityElement(children: .combine)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Exposure Compensation")
-        .accessibilityValue(formattedEV)
+        .accessibilityValue(Self.formattedEV(exposureEV))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                step(by: 1)
+            case .decrement:
+                step(by: -1)
+            @unknown default:
+                break
+            }
+        }
     }
 
-    private var formattedEV: String {
-        if abs(exposureEV) < 0.05 { return "0.0 EV" }
-        return String(format: "%+.1f", exposureEV)
+    public static func formattedEV(_ value: Double) -> String {
+        if abs(value) < 0.05 { return "0.0 EV" }
+        return String(format: "%+.1f EV", value)
+    }
+
+    public static func steppedValue(from current: Double, delta: Int) -> Double {
+        let currentIndex = steps.enumerated().min(by: {
+            abs($0.element - current) < abs($1.element - current)
+        })?.offset ?? 4
+        let nextIndex = min(max(currentIndex + delta, 0), steps.count - 1)
+        return steps[nextIndex]
     }
 
     private func step(by delta: Int) {
-        let currentIndex = steps.enumerated().min(by: {
-            abs($0.element - exposureEV) < abs($1.element - exposureEV)
-        })?.offset ?? 4
-        let nextIndex = min(max(currentIndex + delta, 0), steps.count - 1)
-        guard nextIndex != currentIndex else { return }
-        exposureEV = steps[nextIndex]
+        let next = Self.steppedValue(from: exposureEV, delta: delta)
+        guard next != exposureEV else { return }
+        exposureEV = next
         HapticsEngine.shared.playDialDetent()
     }
 }
