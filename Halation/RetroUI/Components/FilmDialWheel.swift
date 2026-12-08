@@ -3,7 +3,7 @@ import SwiftUI
 /// Tactile EV exposure compensation wheel with Liquid Glass floating capsule.
 public struct ExposureDialControl: View {
     @Binding public var exposureEV: Double
-    private static let steps: [Double] = [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0]
+    nonisolated private static let steps: [Double] = [-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0]
 
     public init(exposureEV: Binding<Double>) {
         self._exposureEV = exposureEV
