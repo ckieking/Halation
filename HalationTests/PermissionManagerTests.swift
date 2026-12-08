@@ -118,6 +118,8 @@ struct PermissionManagerTests {
 
         #expect(manager.readiness == .photosBlocked)
         #expect(!manager.photoState.canSavePhotos)
+        #expect(provider.cameraRequestCount == 0)
+        #expect(provider.photoRequestCount == 1)
     }
 
     @Test("PhotoLibraryService encodes CGImage into valid JPEG data")

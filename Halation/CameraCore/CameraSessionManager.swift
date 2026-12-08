@@ -162,6 +162,8 @@ public final class CameraSessionManager: NSObject, @unchecked Sendable {
                     switched = true
                 } else if let previousInput, self.session.canAddInput(previousInput) {
                     self.session.addInput(previousInput)
+                } else {
+                    self.videoInput = nil
                 }
                 self.session.commitConfiguration()
 
