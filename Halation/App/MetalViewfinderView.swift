@@ -110,14 +110,15 @@ public struct MetalViewfinderView: UIViewRepresentable {
         public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
         public func draw(in view: MTKView) {
+            let snapshot = frameSource.latestIfUpdated(after: lastRenderedGeneration)
             guard let pipeline,
                   let textureCache,
                   let renderPipelineState,
-                  let snapshot = frameSource.latestIfUpdated(after: lastRenderedGeneration) else {
+                  let snapshot else {
                 return
             }
 
-            let pixelBuffer = snapshot.buffer
+            let pixelBuffer = snapshot.buffer.value
             let width = CVPixelBufferGetWidth(pixelBuffer)
             let height = CVPixelBufferGetHeight(pixelBuffer)
             guard width > 0, height > 0 else { return }
@@ -228,8 +229,8 @@ private struct UncheckedSendableBox<Value>: @unchecked Sendable {
 
 /// Thread-safe holder passing the latest camera frame buffer with monotonic generation tracking.
 public final class LiveFrameBufferBox: @unchecked Sendable {
-    private struct State: @unchecked Sendable {
-        var buffer: CVPixelBuffer?
+    private struct State: Sendable {
+        var buffer: UncheckedSendableBox<CVPixelBuffer>?
         var generation: UInt64 = 0
     }
 
@@ -238,8 +239,9 @@ public final class LiveFrameBufferBox: @unchecked Sendable {
     public init() {}
 
     public func update(_ buffer: CVPixelBuffer) {
+        let boxed = UncheckedSendableBox(buffer)
         lock.withLock { state in
-            state.buffer = buffer
+            state.buffer = boxed
             state.generation &+= 1
         }
     }
@@ -250,7 +252,7 @@ public final class LiveFrameBufferBox: @unchecked Sendable {
         }
     }
 
-    public func latestIfUpdated(after generation: UInt64) -> (buffer: CVPixelBuffer, generation: UInt64)? {
+    fileprivate func latestIfUpdated(after generation: UInt64) -> (buffer: UncheckedSendableBox<CVPixelBuffer>, generation: UInt64)? {
         lock.withLock { state in
             guard let buffer = state.buffer, state.generation != generation else {
                 return nil

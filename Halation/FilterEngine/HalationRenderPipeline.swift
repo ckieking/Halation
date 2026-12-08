@@ -29,7 +29,7 @@ public final class HalationRenderPipeline: @unchecked Sendable {
         let height: Int
     }
 
-    private struct ScratchSet {
+    private struct ScratchSet: @unchecked Sendable {
         let key: TextureKey
         let linear: MTLTexture
         let highlight: MTLTexture
