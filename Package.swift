@@ -30,6 +30,7 @@ let package = Package(
             dependencies: ["HalationFilterEngine"],
             path: "HalationTests",
             sources: [
+                "CameraProfileTests.swift",
                 "CubeLUTParserTests.swift",
                 "HalationPipelineTests.swift",
                 "RenderParametersTests.swift"

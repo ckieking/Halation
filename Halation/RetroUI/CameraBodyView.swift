@@ -80,6 +80,7 @@ public enum RetroRatioSetting: Int, CaseIterable, Sendable {
 @MainActor
 @Observable
 public final class CameraControlState {
+    public var selectedCameraID: String
     public var selectedFilmID: String
     public var flashSetting: RetroFlashSetting
     public var ratioSetting: RetroRatioSetting
@@ -90,15 +91,17 @@ public final class CameraControlState {
     public var opticalConfig: RetroOpticalConfig
 
     public init(
-        selectedFilmID: String = RetroFilmPresetItem.defaults[0].id,
+        selectedCameraID: String = RetroCameraShelfItem.defaults[0].id,
+        selectedFilmID: String = RetroCameraShelfItem.defaults[0].filmStockID,
         flashSetting: RetroFlashSetting = .auto,
         ratioSetting: RetroRatioSetting = .ratio3x2,
         dateStampEnabled: Bool = true,
         showGrid: Bool = false,
         exposureEV: Double = 0.0,
         exposureCount: Int = 0,
-        opticalConfig: RetroOpticalConfig = RetroOpticalConfig()
+        opticalConfig: RetroOpticalConfig = RetroCameraShelfItem.defaults[0].defaultOptical
     ) {
+        self.selectedCameraID = selectedCameraID
         self.selectedFilmID = selectedFilmID
         self.flashSetting = flashSetting
         self.ratioSetting = ratioSetting
@@ -108,44 +111,54 @@ public final class CameraControlState {
         self.exposureCount = exposureCount
         self.opticalConfig = opticalConfig
     }
+
+    public func applyCamera(_ camera: RetroCameraShelfItem) {
+        selectedCameraID = camera.id
+        selectedFilmID = camera.filmStockID
+        ratioSetting = camera.defaultRatio
+        opticalConfig = camera.defaultOptical
+    }
 }
 
-/// Tactile retro film camera chassis combining procedural metal/leather surfaces with native Liquid Glass controls.
+/// Tactile retro film camera chassis placing camera selection upfront while tucking optical tuning inside the shelf.
 public struct CameraBodyView<ViewfinderContent: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var controlState: CameraControlState
-    @State private var showOpticalDrawer = false
+    @State private var showCameraShelf = false
     @State private var shutterBlackout = false
     @State private var focusPoint: CGPoint?
     @State private var focusDismissTask: Task<Void, Never>?
     @State private var blackoutTask: Task<Void, Never>?
 
-    private let filmPresets: [RetroFilmPresetItem]
+    private let cameraShelfItems: [RetroCameraShelfItem]
     private let onCapture: (CameraControlState) -> Void
     private let onOpenGallery: () -> Void
+    private let onSelectCamera: (RetroCameraShelfItem) -> Void
     private let onTapFocus: (CGPoint) -> Void
     private let viewfinderContent: () -> ViewfinderContent
 
     public init(
-        controlState: CameraControlState = CameraControlState(),
-        filmPresets: [RetroFilmPresetItem] = RetroFilmPresetItem.defaults,
+        controlState: CameraControlState? = nil,
+        cameraShelfItems: [RetroCameraShelfItem] = RetroCameraShelfItem.defaults,
         onCapture: @escaping (CameraControlState) -> Void = { _ in },
         onOpenGallery: @escaping () -> Void = {},
+        onSelectCamera: @escaping (RetroCameraShelfItem) -> Void = { _ in },
         onTapFocus: @escaping (CGPoint) -> Void = { _ in },
         @ViewBuilder viewfinderContent: @escaping () -> ViewfinderContent
     ) {
-        let resolvedPresets = filmPresets.isEmpty ? RetroFilmPresetItem.defaults : filmPresets
-        self._controlState = State(initialValue: controlState)
-        self.filmPresets = resolvedPresets
+        let resolvedCameras = cameraShelfItems.isEmpty ? RetroCameraShelfItem.defaults : cameraShelfItems
+        self._controlState = State(initialValue: controlState ?? CameraControlState())
+        self.cameraShelfItems = resolvedCameras
         self.onCapture = onCapture
         self.onOpenGallery = onOpenGallery
+        self.onSelectCamera = onSelectCamera
         self.onTapFocus = onTapFocus
         self.viewfinderContent = viewfinderContent
     }
 
-    private var activePreset: RetroFilmPresetItem {
-        filmPresets.first(where: { $0.id == controlState.selectedFilmID }) ?? filmPresets[0]
+    private var activeCamera: RetroCameraShelfItem {
+        cameraShelfItems.first(where: { $0.id == controlState.selectedCameraID }) ?? cameraShelfItems[0]
     }
 
     public var body: some View {
@@ -164,21 +177,19 @@ public struct CameraBodyView<ViewfinderContent: View>: View {
 
                 bottomControlDeck
             }
-            .overlay(alignment: .bottom) {
-                if showOpticalDrawer {
-                    OpticalDrawerView(
-                        config: $controlState.opticalConfig,
-                        onReset: { controlState.opticalConfig = RetroOpticalConfig() },
-                        onClose: {
-                            withAnimation(reduceMotion ? nil : .spring(duration: 0.28)) {
-                                showOpticalDrawer = false
-                            }
-                        }
-                    )
-                    .padding(.bottom, 142)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+        .sheet(isPresented: $showCameraShelf) {
+            CameraShelfView(
+                cameras: cameraShelfItems,
+                selectedCameraID: $controlState.selectedCameraID,
+                opticalConfig: $controlState.opticalConfig,
+                onSelectCamera: { item in
+                    controlState.applyCamera(item)
+                    onSelectCamera(item)
                 }
-            }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .onDisappear {
             focusDismissTask?.cancel()
@@ -187,7 +198,7 @@ public struct CameraBodyView<ViewfinderContent: View>: View {
     }
 
     private var topMetalDeck: some View {
-        BrushedMetalSurface()
+        BrushedMetalSurface(baseColor: activeCamera.topPlateColor)
             .frame(height: 64)
             .overlay {
                 HStack(spacing: 8) {
@@ -228,7 +239,7 @@ public struct CameraBodyView<ViewfinderContent: View>: View {
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(
                                         controlState.dateStampEnabled
-                                            ? Color(red: 1.0, green: 0.45, blue: 0.16)
+                                            ? activeCamera.accentColor
                                             : .white.opacity(0.65)
                                     )
                                     .frame(minWidth: 44, minHeight: 44)
@@ -289,7 +300,7 @@ public struct CameraBodyView<ViewfinderContent: View>: View {
                     .overlay {
                         if let point = focusPoint {
                             Circle()
-                                .stroke(Color(red: 1.0, green: 0.48, blue: 0.16), lineWidth: 1.5)
+                                .stroke(activeCamera.accentColor, lineWidth: 1.5)
                                 .frame(width: 54, height: 54)
                                 .position(point)
                         }
@@ -334,23 +345,12 @@ public struct CameraBodyView<ViewfinderContent: View>: View {
 
                 Spacer()
 
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(duration: 0.32)) {
-                        showOpticalDrawer.toggle()
-                    }
-                    HapticsEngine.shared.playDialDetent()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "slider.horizontal.3")
-                        Text(activePreset.name.uppercased())
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                }
-                .buttonStyle(.glass)
-                .accessibilityLabel("Optical Tuning and Film Stock")
-                .accessibilityValue(activePreset.name)
+                Text("\(activeCamera.lensBadge) · \(activeCamera.formatBadge)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.35)))
             }
             .padding(.horizontal, 16)
 
@@ -359,7 +359,7 @@ public struct CameraBodyView<ViewfinderContent: View>: View {
                     Image(systemName: "photo.stack")
                         .font(.title3)
                         .foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 50, height: 50)
+                        .frame(width: 68, height: 52)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 12))
@@ -375,40 +375,35 @@ public struct CameraBodyView<ViewfinderContent: View>: View {
                 Spacer()
 
                 Button {
-                    cycleFilmPreset()
+                    showCameraShelf = true
+                    HapticsEngine.shared.playDialDetent()
                 } label: {
-                    VStack(spacing: 2) {
-                        Text("ISO")
+                    VStack(spacing: 3) {
+                        Image(systemName: "camera.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(activeCamera.accentColor)
+                        Text(activeCamera.name.uppercased())
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.6))
-                        Text(activePreset.isoLabel)
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color(red: 1.0, green: 0.48, blue: 0.18))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .foregroundStyle(.white.opacity(0.92))
                     }
-                    .frame(width: 50, height: 50)
+                    .frame(width: 68, height: 52)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 12))
-                .accessibilityLabel("Switch Film Stock")
-                .accessibilityValue(activePreset.name)
+                .accessibilityLabel("Select Camera")
+                .accessibilityValue(activeCamera.name)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 20)
             .padding(.bottom, 16)
         }
         .padding(.top, 10)
         .background(
-            BrushedMetalSurface()
+            BrushedMetalSurface(baseColor: activeCamera.topPlateColor)
                 .opacity(0.95)
                 .ignoresSafeArea(edges: .bottom)
         )
-    }
-
-    private func cycleFilmPreset() {
-        guard !filmPresets.isEmpty else { return }
-        let currentIndex = filmPresets.firstIndex(where: { $0.id == controlState.selectedFilmID }) ?? 0
-        let nextIndex = (currentIndex + 1) % filmPresets.count
-        controlState.selectedFilmID = filmPresets[nextIndex].id
-        HapticsEngine.shared.playDialDetent()
     }
 
     private func triggerCaptureVisual() {

@@ -385,9 +385,13 @@ public final class HalationRenderPipeline: @unchecked Sendable {
             throw HalationPipelineError.textureAllocationFailed
         }
 
+        var finalImage = renderedImage
         if parameters.dateStampEnabled {
-            return DateStampRenderer.applyingDateStamp(to: renderedImage, date: date) ?? renderedImage
+            finalImage = DateStampRenderer.applyingDateStamp(to: finalImage, date: date) ?? finalImage
         }
-        return renderedImage
+        if parameters.frameStyle == .polaroidClassic {
+            finalImage = PolaroidFrameRenderer.applyingClassicFrame(to: finalImage) ?? finalImage
+        }
+        return finalImage
     }
 }

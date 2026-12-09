@@ -2,15 +2,19 @@ import SwiftUI
 
 /// Procedural dark anodized brushed-metal surface with subtle horizontal grain and chamfered edge highlights.
 public struct BrushedMetalSurface: View {
-    public init() {}
+    public let baseColor: Color
+
+    public init(baseColor: Color = Color(red: 0.14, green: 0.145, blue: 0.16)) {
+        self.baseColor = baseColor
+    }
 
     public var body: some View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(red: 0.17, green: 0.175, blue: 0.19),
-                    Color(red: 0.11, green: 0.115, blue: 0.125),
-                    Color(red: 0.15, green: 0.155, blue: 0.17)
+                    baseColor.opacity(0.95),
+                    Color(red: 0.08, green: 0.085, blue: 0.095),
+                    baseColor.opacity(0.85)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
