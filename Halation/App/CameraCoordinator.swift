@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Observation
+import SwiftUI
 
 @MainActor
 @Observable
@@ -84,6 +85,30 @@ public final class CameraCoordinator {
     public func stopCamera() {
         cameraManager.stopSession()
         liveFrames.clear()
+    }
+
+    public var shelfItems: [RetroCameraShelfItem] {
+        CameraProfile.allProfiles.map { profile in
+            RetroCameraShelfItem(
+                id: profile.id.rawValue,
+                name: profile.displayName,
+                formatBadge: profile.formatBadge,
+                lensBadge: profile.lensBadge,
+                filmStockID: profile.filmStockID.rawValue,
+                defaultRatio: Self.retroRatio(from: profile.defaultAspectRatio),
+                topPlateColor: Color(
+                    red: profile.theme.topPlateRed,
+                    green: profile.theme.topPlateGreen,
+                    blue: profile.theme.topPlateBlue
+                ),
+                accentColor: Color(
+                    red: profile.theme.accentRed,
+                    green: profile.theme.accentGreen,
+                    blue: profile.theme.accentBlue
+                ),
+                defaultOptical: Self.opticalConfig(from: profile.defaultOptical)
+            )
+        }
     }
 
     public func selectCamera(_ item: RetroCameraShelfItem) {

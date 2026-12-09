@@ -61,7 +61,7 @@ public struct RetroCameraShelfItem: Equatable, Identifiable, Sendable {
             filmStockID: "mono_400",
             defaultRatio: .ratio3x2,
             topPlateColor: Color(red: 0.11, green: 0.115, blue: 0.125),
-            accentColor: Color(red: 0.32, green: 0.86, accentBlue: 0.52),
+            accentColor: Color(red: 0.32, green: 0.86, blue: 0.52),
             defaultOptical: RetroOpticalConfig(
                 halationIntensity: 0.24,
                 halationRadius: 0.014,
@@ -132,15 +132,10 @@ public struct RetroCameraShelfItem: Equatable, Identifiable, Sendable {
     ]
 }
 
-private extension Color {
-    init(red: Double, green: Double, accentBlue: Double) {
-        self.init(red: red, green: green, blue: accentBlue)
-    }
-}
-
 /// Camera shelf sheet presenting all camera bodies first, with advanced optical tuning tucked inside.
 public struct CameraShelfView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showOpticalLab = false
 
     public let cameras: [RetroCameraShelfItem]
@@ -191,7 +186,7 @@ public struct CameraShelfView: View {
                                     opticalConfig = activeCamera.defaultOptical
                                 },
                                 onClose: {
-                                    withAnimation(.spring(duration: 0.28)) {
+                                    withAnimation(reduceMotion ? nil : .spring(duration: 0.28)) {
                                         showOpticalLab = false
                                     }
                                 }
@@ -199,7 +194,7 @@ public struct CameraShelfView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                         } else {
                             Button {
-                                withAnimation(.spring(duration: 0.28)) {
+                                withAnimation(reduceMotion ? nil : .spring(duration: 0.28)) {
                                     showOpticalLab = true
                                 }
                                 HapticsEngine.shared.playDialDetent()
@@ -302,6 +297,7 @@ public struct CameraShelfView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(camera.name)
-        .accessibilityValue("\(camera.formatBadge), \(camera.lensBadge)\(isSelected ? ", Selected" : "")")
+        .accessibilityValue("\(camera.formatBadge), \(camera.lensBadge)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

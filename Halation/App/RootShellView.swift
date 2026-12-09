@@ -12,6 +12,7 @@ struct RootShellView: View {
             case .readyFull, .readyLimited:
                 CameraBodyView(
                     controlState: coordinator.controlState,
+                    cameraShelfItems: coordinator.shelfItems,
                     onCapture: { _ in
                         Task {
                             await coordinator.captureAndSave()

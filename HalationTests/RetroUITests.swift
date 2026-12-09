@@ -13,9 +13,9 @@ struct RetroUITests {
 
     @Test("CameraControlState.applyCamera syncs film, ratio, and default optical config")
     @MainActor
-    func applyCameraUpdatesState() {
+    func applyCameraUpdatesState() throws {
         let state = CameraControlState()
-        let sx70 = RetroCameraShelfItem.defaults.last!
+        let sx70 = try #require(RetroCameraShelfItem.defaults.last)
         state.applyCamera(sx70)
 
         #expect(state.selectedCameraID == "sx70")

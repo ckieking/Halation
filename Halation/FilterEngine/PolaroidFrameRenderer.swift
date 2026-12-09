@@ -8,9 +8,10 @@ public enum PolaroidFrameRenderer {
         let imgH = image.height
         guard imgW > 0, imgH > 0 else { return nil }
 
-        let sideBorder = max(12, Int((Double(imgW) * 0.065).rounded()))
+        let shortEdge = Double(min(imgW, imgH))
+        let sideBorder = max(12, Int((shortEdge * 0.065).rounded()))
         let topBorder = sideBorder
-        let bottomBorder = max(36, Int((Double(imgW) * 0.24).rounded()))
+        let bottomBorder = max(36, Int((shortEdge * 0.24).rounded()))
 
         let canvasW = imgW + sideBorder * 2
         let canvasH = imgH + topBorder + bottomBorder

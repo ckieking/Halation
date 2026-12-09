@@ -359,7 +359,7 @@ public struct CameraBodyView<ViewfinderContent: View>: View {
                     Image(systemName: "photo.stack")
                         .font(.title3)
                         .foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 52, height: 52)
+                        .frame(width: 68, height: 52)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 12))
