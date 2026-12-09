@@ -20,7 +20,7 @@ public final class CameraCoordinator {
     private var isStartingSession = false
 
     private enum DefaultsKey {
-        static let selectedFilmID = "io.halation.selectedFilmID"
+        static let selectedCameraID = "io.halation.selectedCameraID"
         static let ratioRaw = "io.halation.ratioSetting"
         static let dateStamp = "io.halation.dateStampEnabled"
     }
@@ -38,25 +38,26 @@ public final class CameraCoordinator {
         self.pipeline = pipeline
         self.userDefaults = userDefaults
 
-        let savedFilm = userDefaults.string(forKey: DefaultsKey.selectedFilmID)
-            ?? RetroFilmPresetItem.defaults[0].id
+        let savedCameraRaw = userDefaults.string(forKey: DefaultsKey.selectedCameraID)
+            ?? CameraProfileID.t2Titanium.rawValue
+        let profileID = CameraProfileID(rawValue: savedCameraRaw) ?? .t2Titanium
+        let profile = CameraProfile.profile(for: profileID)
+
+        let defaultRatio = Self.retroRatio(from: profile.defaultAspectRatio)
         let savedRatio = (userDefaults.object(forKey: DefaultsKey.ratioRaw) as? Int)
-            .flatMap(RetroRatioSetting.init(rawValue:)) ?? .ratio3x2
+            .flatMap(RetroRatioSetting.init(rawValue:)) ?? defaultRatio
         let savedDateStamp = userDefaults.object(forKey: DefaultsKey.dateStamp) as? Bool ?? true
 
-        let stockID = FilmStockID(rawValue: savedFilm) ?? .cine800T
-        let stock = FilmStock.stock(for: stockID)
-        let initialOptical = Self.opticalConfig(from: stock.defaultOptical)
-
         self.controlState = CameraControlState(
-            selectedFilmID: stock.id.rawValue,
+            selectedCameraID: profile.id.rawValue,
+            selectedFilmID: profile.filmStockID.rawValue,
             flashSetting: .auto,
             ratioSetting: savedRatio,
             dateStampEnabled: savedDateStamp,
             showGrid: false,
             exposureEV: 0.0,
             exposureCount: 0,
-            opticalConfig: initialOptical
+            opticalConfig: Self.opticalConfig(from: profile.defaultOptical)
         )
 
         self.cameraManager.onVideoFrame = { [weak liveFrames] buffer in
@@ -85,8 +86,13 @@ public final class CameraCoordinator {
         liveFrames.clear()
     }
 
+    public func selectCamera(_ item: RetroCameraShelfItem) {
+        controlState.applyCamera(item)
+        persistPreferences()
+    }
+
     public func persistPreferences() {
-        userDefaults.set(controlState.selectedFilmID, forKey: DefaultsKey.selectedFilmID)
+        userDefaults.set(controlState.selectedCameraID, forKey: DefaultsKey.selectedCameraID)
         userDefaults.set(controlState.ratioSetting.rawValue, forKey: DefaultsKey.ratioRaw)
         userDefaults.set(controlState.dateStampEnabled, forKey: DefaultsKey.dateStamp)
     }
@@ -131,8 +137,9 @@ public final class CameraCoordinator {
         from state: CameraControlState,
         frameSeed: Float
     ) -> RenderParameters {
-        let stockID = FilmStockID(rawValue: state.selectedFilmID) ?? .cine800T
-        let stock = FilmStock.stock(for: stockID)
+        let profileID = CameraProfileID(rawValue: state.selectedCameraID) ?? .t2Titanium
+        let profile = CameraProfile.profile(for: profileID)
+        let stock = FilmStock.stock(for: profile.filmStockID)
         let config = state.opticalConfig
 
         let leakMode: LeakMode = switch config.leakOption {
@@ -143,7 +150,7 @@ public final class CameraCoordinator {
 
         let optical = OpticalParameters(
             halationIntensity: Float(config.halationIntensity),
-            halationThreshold: stock.defaultOptical.halationThreshold,
+            halationThreshold: profile.defaultOptical.halationThreshold,
             halationRadius: Float(config.halationRadius),
             grainAmount: Float(config.grainAmount),
             grainSize: Float(config.grainSize),
@@ -151,7 +158,7 @@ public final class CameraCoordinator {
             chromaticAberration: Float(config.chromaticAberration),
             leakMode: leakMode,
             leakSeed: frameSeed * 0.37,
-            lutStrength: stock.defaultOptical.lutStrength
+            lutStrength: profile.defaultOptical.lutStrength
         )
 
         let aspect: AspectRatioPreset = switch state.ratioSetting {
@@ -167,6 +174,8 @@ public final class CameraCoordinator {
             aspectRatio: aspect,
             dateStampEnabled: state.dateStampEnabled,
             opticalOverride: optical,
+            halationTint: profile.halationTint,
+            frameStyle: profile.frameStyle,
             frameSeed: frameSeed
         )
     }
@@ -198,6 +207,15 @@ public final class CameraCoordinator {
             cropRect = CGRect(x: 0, y: originY, width: w, height: min(newH, h - originY))
         }
         return image.cropping(to: cropRect)
+    }
+
+    private static func retroRatio(from preset: AspectRatioPreset) -> RetroRatioSetting {
+        switch preset {
+        case .ratio3x2: return .ratio3x2
+        case .ratio4x3: return .ratio4x3
+        case .ratio1x1: return .ratio1x1
+        case .ratio16x9: return .ratio16x9
+        }
     }
 
     private static func opticalConfig(from optical: OpticalParameters) -> RetroOpticalConfig {

@@ -20,6 +20,9 @@ struct RootShellView: View {
                     onOpenGallery: {
                         showGallery = true
                     },
+                    onSelectCamera: { item in
+                        coordinator.selectCamera(item)
+                    },
                     onTapFocus: { normalizedPoint in
                         coordinator.cameraManager.focusAndExpose(at: normalizedPoint)
                     }

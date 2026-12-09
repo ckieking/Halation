@@ -66,6 +66,8 @@ public struct RenderParameters: Equatable, Sendable {
     public let aspectRatio: AspectRatioPreset
     public let dateStampEnabled: Bool
     public let optical: OpticalParameters
+    public let halationTint: SIMD4<Float>
+    public let frameStyle: CameraFrameStyle
     public let frameSeed: Float
 
     public init(
@@ -74,6 +76,8 @@ public struct RenderParameters: Equatable, Sendable {
         aspectRatio: AspectRatioPreset = .ratio3x2,
         dateStampEnabled: Bool = true,
         opticalOverride: OpticalParameters? = nil,
+        halationTint: SIMD4<Float> = SIMD4<Float>(1.0, 0.26, 0.06, 1.0),
+        frameStyle: CameraFrameStyle = .none,
         frameSeed: Float = 0.0
     ) {
         self.filmStock = filmStock
@@ -82,6 +86,8 @@ public struct RenderParameters: Equatable, Sendable {
         self.aspectRatio = aspectRatio
         self.dateStampEnabled = dateStampEnabled
         self.optical = opticalOverride ?? filmStock.defaultOptical
+        self.halationTint = halationTint
+        self.frameStyle = frameStyle
         self.frameSeed = frameSeed.isFinite ? frameSeed : 0.0
     }
 
@@ -92,6 +98,8 @@ public struct RenderParameters: Equatable, Sendable {
             aspectRatio: aspectRatio,
             dateStampEnabled: dateStampEnabled,
             opticalOverride: nil,
+            halationTint: halationTint,
+            frameStyle: frameStyle,
             frameSeed: frameSeed
         )
     }
@@ -127,7 +135,7 @@ public struct HalationUniforms: Sendable {
         let radiusPixels = parameters.optical.halationRadius * shortEdge
         let quarterRadius = radiusPixels * 0.25
 
-        self.halationTint = SIMD4<Float>(1.0, 0.26, 0.06, 1.0)
+        self.halationTint = parameters.halationTint
         self.lutDomainMin = SIMD4<Float>(lutDomainMin.x, lutDomainMin.y, lutDomainMin.z, 0.0)
         self.lutDomainMax = SIMD4<Float>(lutDomainMax.x, lutDomainMax.y, lutDomainMax.z, 1.0)
         self.exposureEV = parameters.exposureEV

@@ -14,7 +14,8 @@ struct CameraCoordinatorTests {
     @MainActor
     func mapsControlStateToRenderParameters() {
         let state = CameraControlState(
-            selectedFilmID: FilmStockID.emerald200.rawValue,
+            selectedCameraID: CameraProfileID.sx70.rawValue,
+            selectedFilmID: FilmStockID.daylight400.rawValue,
             flashSetting: .on,
             ratioSetting: .ratio1x1,
             dateStampEnabled: false,
@@ -33,7 +34,8 @@ struct CameraCoordinatorTests {
         )
 
         let params = CameraCoordinator.makeRenderParameters(from: state, frameSeed: 3.0)
-        #expect(params.filmStock.id == .emerald200)
+        #expect(params.filmStock.id == .daylight400)
+        #expect(params.frameStyle == .polaroidClassic)
         #expect(params.aspectRatio == .ratio1x1)
         #expect(params.exposureEV == -1.0)
         #expect(!params.dateStampEnabled)
